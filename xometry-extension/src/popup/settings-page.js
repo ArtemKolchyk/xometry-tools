@@ -182,7 +182,7 @@ function backupCard(onChange) {
 
   return settingsCard('Backup',
     'Save all settings to a file, or load them from a file — yours or a colleague\'s. Pause all, ITAR user '
-      + 'and your partner rating are not included (the rating has its own Export: SF queue → Partner rating).', [
+      + 'and your partner rating are not included (the rating has its own Export: Salesforce → Partner rating).', [
       el('div', { className: 'script-actions' }, [
         settingsButton('Export…', exportSettings),
         settingsButton(inTab ? 'Import…' : 'Import… (opens in a tab)', () => (inTab ? fileInput.click() : chrome.runtime.openOptionsPage())),
@@ -262,6 +262,9 @@ function renderSettingsPage(prefs, onChange) {
       'Temporarily turns off every script on all sites. Your per-script switches are kept.', onChange),
     prefCard(prefs, 'itarUser', 'ITAR user',
       'Off: ERP sidebar skips ITAR cases (Primary ITAR Field checked). Turn on only if you are authorized to work with ITAR data.', onChange),
+    prefCard(prefs, 'usageStats', 'Usage stats',
+      'Once an hour sends which scripts are on, the extension version and your Salesforce name — to help improve '
+      + 'the tools. No cases, parts, partners, customers or texts.', onChange),
     // Видна только в админском режиме; после выключения карточка пропадает
     ...(prefs.adminMode ? [prefCard(prefs, 'adminMode', 'Admin mode',
       'Shows and runs scripts marked admin. Turn off to see the extension as a regular user does.', onChange)] : []),

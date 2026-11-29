@@ -424,6 +424,15 @@
         html += `<br><span style="color:#8e030f">⚠ Owner not changed: ${escapeHtml(c.ownerChange.error)}. `
           + 'The case stays with you: change the owner in Salesforce.</span>';
       }
+      // Salesforce сменил владельца родительского кейса — скрипт вернул прежнего (или не смог)
+      const po = c.parentOwner;
+      if (po && po.restored) {
+        html += `<br><span style="${MUTED}">Salesforce moved the parent case to ${escapeHtml(po.changedTo || 'another owner')}: `
+          + `owner restored to ${escapeHtml(po.owner || 'you')}.</span>`;
+      } else if (po) {
+        html += `<br><span style="color:#8e030f">⚠ Salesforce moved the parent case to ${escapeHtml(po.changedTo || 'another owner')} `
+          + `and it could not be restored: ${escapeHtml(po.error)}. Set the owner back in Salesforce.</span>`;
+      }
       html += postLine(c.post, 'child') + postLine(c.parentPost, 'parent');
       // Пост в открытом кейсе появится в его ленте после обновления страницы
       if (c.parentPost && c.parentPost.ok) html += ` <span style="${MUTED}">(refresh to see it in the feed)</span>`;

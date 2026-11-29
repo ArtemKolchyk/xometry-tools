@@ -7,3 +7,5 @@ dist/
 _metadata/
 .DS_Store
 Thumbs.db
+# Сохранённые ответы ERP / Salesforce для проверки скриптов: реальные данные заказов, в репозиторий не попадают
+testing/

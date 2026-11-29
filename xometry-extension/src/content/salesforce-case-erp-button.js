@@ -37,7 +37,10 @@
       event.stopPropagation();
       // Открываем прямо со страницы: клик пользователя разрешает window.open, background не нужен
       const jobId = button.dataset.jobId;
-      if (jobId) window.open(XT.erp.jobPageUrl(jobId), '_blank', 'noopener');
+      if (jobId) {
+        XT.usage.track('sf-case-erp-button', 'open');
+        window.open(XT.erp.jobPageUrl(jobId), '_blank', 'noopener');
+      }
     });
     return button;
   }

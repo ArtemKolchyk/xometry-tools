@@ -251,7 +251,7 @@
     const canSwitch = shipToggleOn && known && !st.saving;
     const title = !known ? 'State not loaded from ERP'
       : !shipToggleOn ? `${blocked ? 'On: the partner cannot ship' : 'Off: the partner can ship'}.\n`
-        + 'To switch it here, turn on "Shipping block toggle" in the extension popup (SF queue).'
+        + 'To switch it here, turn on "Shipping block toggle" in the extension popup (Salesforce).'
       : blocked ? 'On: the partner cannot ship to the customer. Click to unblock'
       : 'Off: the partner can ship to the customer. Click to block';
     const label = st.saving ? 'Saving…' : known ? (blocked ? 'On' : 'Off') : '—';
@@ -334,6 +334,7 @@
     if (act === 'refresh' && currentJobId) load(currentJobId, true);
     if (act === 'notes') notesOpen = !notesOpen;
     if (act === 'staff') staffOpen = !staffOpen;
+    if ((act === 'notes' && notesOpen) || (act === 'staff' && staffOpen)) XT.usage.track('sf-case-info-panel', act);
     if (act === 'ship' && currentJobId) { toggleShipping(currentJobId); return; }
     if (act === 'child' && childCase()) childCase().toggle(childCase().caseIdFromPath(), currentJobId, currentCm());
     render();

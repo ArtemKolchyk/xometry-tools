@@ -130,7 +130,8 @@ function renderSites() {
     if (site.id === currentSiteId) btn.append(el('span', { className: 'here', title: 'Current tab' }));
     if (site.stub) btn.append(el('span', { className: 'badge', textContent: 'soon' }));
     if (site.admin) btn.append(adminBadge());
-    btn.addEventListener('click', () => { selectedSiteId = site.id; renderSites(); renderScripts(); });
+    // Клик по сайту — всегда его список (и выход из экрана настроек скрипта)
+    btn.addEventListener('click', () => { selectedSiteId = site.id; openScriptId = null; renderSites(); renderScripts(); });
     return btn;
   }));
 }
@@ -170,6 +171,118 @@ function renderPermissions(script) {
   return box;
 }
 
+// Бейджи у названия скрипта: «soon», «admin»
+function scriptBadges(site, script) {
+  const list = [];
+  if (script.stub) list.push(el('span', { className: 'badge', textContent: 'soon' }));
+  if (script.admin && !site.admin) list.push(adminBadge());
+  return list;
+}
+
+// Экран настроек одного скрипта: описание, редактор, разрешения, кнопки действий.
+// Настройки сохраняют сами редакторы, как и раньше (XT.options и др.) — экран только показывает их.
+function renderScriptDetail(site, script) {
+  const back = el('button', { type: 'button', className: 'back', textContent: `← ${site.name}` });
+  back.addEventListener('click', closeScript);
+
+  const head = el('div', { className: 'script-head' }, [
+    el('span', { className: 'name', textContent: script.name }),
+    ...scriptBadges(site, script),
+    renderSwitch(script),
+  ]);
+  const card = el('div', { className: 'script' }, [head, el('p', { textContent: script.description })]);
+
+  if (script.editor === 'highlight-rules') card.append(renderHighlightEditor());
+  if (script.editor === 'auto-refresh') card.append(renderAutoRefreshEditor(script.id));
+  if (script.editor === 'quick-text') card.append(renderQuickTextEditor());
+  if (script.editor === 'partner-rating') card.append(renderPartnerRatingEditor());
+  if (script.editor === 'take-case') card.append(renderTakeCaseEditor(script.id));
+  if (script.permissions) card.append(renderPermissions(script));
+
+  if (script.actions && script.actions.length) {
+    const actions = el('div', { className: 'script-actions' });
+    script.actions.forEach((action) => {
+      const btn = el('button', { type: 'button', className: 'btn', textContent: action.label });
+      btn.disabled = !enabled[script.id] || prefs.paused;
+      btn.addEventListener('click', () => runAction(site, script, action).catch((e) => showMessage(e.message, true)));
+      actions.append(btn);
+    });
+    card.append(actions);
+  }
+  return [back, card];
+}
+
+// Строка списка: название, описание в одну строку, переключатель, › — открыть настройки
+function renderScriptRow(site, script) {
+  const title = el('div', { className: 'row-title' }, [
+    el('span', { className: 'row-name', textContent: script.name }),
+    ...scriptBadges(site, script),
+  ]);
+  const text = el('div', { className: 'row-text' }, [
+    title,
+    el('div', { className: 'row-desc', textContent: script.description }),
+  ]);
+  text.title = script.description;
+  const row = el('div', { className: `row${script.stub ? ' stub' : ''}` }, [text, renderSwitch(script)]);
+  if (script.stub) return row;
+
+  // Нужен доступ, который ещё не выдан, — видно сразу в списке
+  if (script.permissions && enabled[script.id]) {
+    chrome.permissions.contains(script.permissions).then((granted) => {
+      if (!granted) {
+        title.append(el('span', {
+          className: 'badge warn', textContent: 'access',
+          title: `${script.permissionsLabel || 'Extra access'} is not granted: open the settings`,
+        }));
+      }
+    }).catch(() => {});
+  }
+
+  const open = el('button', {
+    type: 'button', className: 'row-open', textContent: '›', title: `${script.name}: settings`,
+  });
+  open.setAttribute('aria-label', `${script.name} settings`);
+  open.addEventListener('click', () => openScript(script.id));
+  text.addEventListener('click', () => openScript(script.id));
+  text.classList.add('clickable');
+  row.append(open);
+  return row;
+}
+
+// Список скриптов сайта по разделам (site.groups); без раздела — в конце, без заголовка
+function renderScriptList(site) {
+  const list = visibleScripts(site.id);
+  const groups = site.groups || [];
+  const box = (rows, name) => el('section', { className: 'group' }, [
+    ...(name ? [el('h2', { className: 'group-head', textContent: name })] : []),
+    el('div', { className: 'rows' }, rows.map((s) => renderScriptRow(site, s))),
+  ]);
+  const nodes = groups
+    .map((g) => [g, list.filter((s) => s.group === g.id)])
+    .filter(([, items]) => items.length)
+    .map(([g, items]) => box(items, g.name));
+  const rest = list.filter((s) => !groups.some((g) => g.id === s.group));
+  if (rest.length) nodes.push(box(rest, groups.length ? 'Other' : ''));
+  return nodes;
+}
+
+const mainEl = document.querySelector('.main');
+let openScriptId = null;    // открыт экран настроек этого скрипта
+let listScrollTop = 0;      // прокрутка списка — вернуть после «← Назад»
+
+function openScript(id) {
+  listScrollTop = mainEl.scrollTop;
+  openScriptId = id;
+  renderScripts();
+  mainEl.scrollTop = 0;
+}
+
+function closeScript() {
+  openScriptId = null;
+  renderScripts();
+  mainEl.scrollTop = listScrollTop;
+}
+
 function renderScripts() {
   const site = registry.sites.find((s) => s.id === selectedSiteId);
   els.siteName.textContent = site.name;
@@ -184,35 +297,9 @@ function renderScripts() {
     return;
   }
 
-  els.scripts.replaceChildren(...visibleScripts(site.id).map((script) => {
-    const head = el('div', { className: 'script-head' }, [el('span', { className: 'name', textContent: script.name })]);
-    if (script.stub) head.append(el('span', { className: 'badge', textContent: 'soon' }));
-    if (script.admin && !site.admin) head.append(adminBadge());
-    head.append(renderSwitch(script));
-
-    const card = el('div', { className: `script${script.stub ? ' stub' : ''}` }, [
-      head,
-      el('p', { textContent: script.description }),
-    ]);
-
-    if (script.editor === 'highlight-rules') card.append(renderHighlightEditor());
-    if (script.editor === 'auto-refresh') card.append(renderAutoRefreshEditor(script.id));
-    if (script.editor === 'quick-text') card.append(renderQuickTextEditor());
-    if (script.editor === 'partner-rating') card.append(renderPartnerRatingEditor());
-    if (script.permissions) card.append(renderPermissions(script));
-
-    if (script.actions && script.actions.length) {
-      const actions = el('div', { className: 'script-actions' });
-      script.actions.forEach((action) => {
-        const btn = el('button', { type: 'button', className: 'btn', textContent: action.label });
-        btn.disabled = !enabled[script.id] || prefs.paused;
-        btn.addEventListener('click', () => runAction(site, script, action).catch((e) => showMessage(e.message, true)));
-        actions.append(btn);
-      });
-      card.append(actions);
-    }
-    return card;
-  }));
+  const open = openScriptId && visibleScripts(site.id).find((s) => s.id === openScriptId && !s.stub);
+  if (!open) openScriptId = null;
+  els.scripts.replaceChildren(...(open ? renderScriptDetail(site, open) : renderScriptList(site)));
 
   if (prefs.paused) {
     const resume = el('a', { textContent: 'Resume' });

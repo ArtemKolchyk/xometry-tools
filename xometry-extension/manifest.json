@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Xometry Tools",
-  "version": "1.0.3",
+  "version": "1.2.0",
   "description": "Helper tools for the Xometry VQC team in Salesforce and QC Center: ERP cards, highlights, partner rating, quick text and more.",
   "icons": {
     "16": "icons/icon16.png",
@@ -45,6 +45,12 @@
     "page": "src/popup/popup.html",
     "open_in_tab": true
   },
+  "web_accessible_resources": [
+    {
+      "resources": ["src/page/sf-refresh-view.js"],
+      "matches": ["https://*.lightning.force.com/*"]
+    }
+  ],
   "content_scripts": [
     {
       "matches": [
@@ -53,6 +59,7 @@
       "js": [
         "src/common/registry.js",
         "src/common/settings.js",
+        "src/common/usage.js",
         "src/common/storage-cache.js",
         "src/common/erp-client.js",
         "src/common/sf-case-history.js",
@@ -69,6 +76,7 @@
         "src/content/salesforce-queue-summary.js",
         "src/content/salesforce-staff-stats.js",
         "src/content/salesforce-case-erp-button.js",
+        "src/content/salesforce-case-take.js",
         "src/content/salesforce-case-child-case.js",
         "src/content/salesforce-case-info-panel.js",
         "src/content/salesforce-case-cc-check.js",
@@ -83,10 +91,13 @@
       "js": [
         "src/common/registry.js",
         "src/common/settings.js",
+        "src/common/usage.js",
+        "src/common/erp-client.js",
         "src/common/highlight-rules.js",
         "src/common/text-scan.js",
         "src/content/text-highlighter.js",
-        "src/content/qcc-quick-verdict.js"
+        "src/content/qcc-quick-verdict.js",
+        "src/content/qcc-part-info.js"
       ],
       "run_at": "document_idle"
     }

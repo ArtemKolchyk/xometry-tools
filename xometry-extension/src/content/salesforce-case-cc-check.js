@@ -239,6 +239,7 @@
     busy = true;
     try {
       const answer = await askUser(missing);
+      XT.usage.track('sf-case-cc-check', answer);   // add / send / cancel
       if (answer === 'send') resend(sendButton);
       if (answer === 'add') {
         if (await addToCc(composer, missing)) {

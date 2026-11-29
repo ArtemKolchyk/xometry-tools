@@ -1,4 +1,4 @@
-// QC Center: Accept All / Reject All buttons that fill the Submit Verdict dialog.
+// QC Center: Accept All / Follow up / Reject All buttons that fill the Submit Verdict dialog.
 // Port of userscripts/QCC - Accept or Reject.txt (Tampermonkey v1.3).
 (function () {
   'use strict';
@@ -108,15 +108,22 @@
     option.click();
     await sleep(75);
 
-    if (multiple) {
-      const inp = field.querySelector('input');
-      if (inp) {
-        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
-        inp.blur();
-      }
-      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    }
+    // Мультиселект после выбора остаётся открытым; одиночный — обычно закрывается сам, но не всегда
+    // (Follow up: дальше ничего не заполняем, фокус не уходит — список висел открытым)
+    // Escape — только мультиселекту (как было): если одиночный список уже закрылся, Escape дошёл бы до диалога
+    // и мог закрыть весь Submit Verdict
+    if (multiple) closeDropdown(field, { escape: true });
+    else if (dropdownsOf(field).some(visible)) closeDropdown(field);
     await sleep(125);
+  }
+
+  function closeDropdown(field, { escape = false } = {}) {
+    const inp = field.querySelector('input');
+    if (inp) {
+      if (escape) inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
+      inp.blur();
+    }
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
   }
 
   // Количество из заказа: "Order / Job Qty  56 / 56" → берём Job Qty
@@ -133,9 +140,36 @@
     return manual ? Number(manual) : null;
   }
 
+  // Галочка «Send message to partner» диалога (Ant Design Checkbox: input внутри label)
+  function sendToPartnerBox(modal) {
+    const label = [...modal.querySelectorAll('label')]
+      .find((l) => /^send message to partner$/i.test(norm(l.textContent)));
+    return label ? label.querySelector('input[type="checkbox"]') : null;
+  }
+
+  // Форма может поставить галочку не сразу после выбора статуса — проверяем несколько раз
+  async function uncheckSendToPartner(modal) {
+    for (let i = 0; i < 6; i++) {
+      const box = sendToPartnerBox(modal);
+      if (box && box.checked) box.click();
+      await sleep(150);
+    }
+    const box = sendToPartnerBox(modal);
+    if (box && box.checked) console.warn(TAG, 'Send message to partner is still checked');
+  }
+
   // ---------- заполнение ----------
   async function fill(modal, mode) {
+    XT.usage.track('qcc-quick-verdict', mode);
     try {
+      // Follow up: только статус (вариант, начинающийся с FOLLOW: «FOLLOW UP», «FOLLOW-UP»…); количества не трогаем
+      // и снять галочку «Send message to partner» (форма ставит её сама после выбора FOLLOW-UP)
+      if (mode === 'follow') {
+        await selectOption(getField(modal, 'Inspection status'), 'FOLLOW');
+        await uncheckSendToPartner(modal);
+        return;
+      }
+
       const qty = getOrderQty();
       if (qty == null || isNaN(qty)) return;
 
@@ -267,6 +301,7 @@
       Object.assign(row.style, { display: 'flex', gap: '8px' });
       row.append(
         makeButton('Accept All', '#52c41a', () => fill(modal, 'accept')),
+        makeButton('Follow up', '#fa8c16', () => fill(modal, 'follow')),
         makeButton('Reject All', '#ff4d4f', () => fill(modal, 'reject'))
       );
       // Штамп на Xometry CofC (см. cocStatus)

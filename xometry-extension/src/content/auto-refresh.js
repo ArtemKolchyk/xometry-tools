@@ -123,6 +123,7 @@
     if (now < dueAt) return;
     if (opts.pauseWhenActive && now - lastActivity < opts.idleSec * 1000) return;
     if (focusedFieldHasText() || hasOpenDraft()) return;
+    XT.usage.track('auto-refresh', 'reload');
     location.reload();
   }
 

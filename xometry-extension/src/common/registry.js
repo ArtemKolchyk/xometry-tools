@@ -26,9 +26,15 @@
     },
     {
       id: 'sf-queue',
-      name: 'SF queue',
+      name: 'Salesforce',
       host: '*.lightning.force.com',
       matches: ['https://*.lightning.force.com/*'],
+      // Разделы списка в popup (поле group у скрипта); скрипты без раздела — после них
+      groups: [
+        { id: 'case-list', name: 'Case list' },
+        { id: 'case-page', name: 'Case page' },
+        { id: 'partners', name: 'Partners' },
+      ],
     },
     {
       id: 'qcc',
@@ -88,6 +94,7 @@
     {
       id: 'sf-erp-sidebar',
       site: 'sf-queue',
+      group: 'case-list',
       name: 'ERP sidebar',
       description: 'ERP info cards next to each case in the queue: inspection type, part IDs. ITAR cases: see Settings.',
       cachePrefix: 'erpjob6:',
@@ -100,6 +107,7 @@
     {
       id: 'sf-queue-summary',
       site: 'sf-queue',
+      group: 'case-list',
       name: 'Queue summary',
       description: 'Bar in the case list header: total cases, ITAR / non-ITAR, and cases by status (New, Pending, '
         + 'Response Received, Inspection In Progress, Management Review), overdue cases with a checkbox to color their rows. '
@@ -115,6 +123,7 @@
     {
       id: 'sf-case-timeline',
       site: 'sf-queue',
+      group: 'case-list',
       name: 'Case timeline',
       description: 'On ERP sidebar cards: when a colleague took the case (first owner change to a person), when it went '
         + 'to Pending, and the time in between. ⏳ — still in work. Works together with the ERP sidebar.',
@@ -128,6 +137,7 @@
     {
       id: 'sf-staff-stats',
       site: 'sf-queue',
+      group: 'case-list',
       name: 'Staff stats',
       description: 'Table to the right of Queue summary, one row per employee: cases with an email they sent, parts in '
         + 'those jobs, average time per part (taken → Pending, as Case timeline) and emails sent. Periods: current '
@@ -151,12 +161,29 @@
     {
       id: 'sf-case-erp-button',
       site: 'sf-queue',
+      group: 'case-page',
       name: 'Open case job in ERP',
       description: 'Adds an ERP button to Salesforce Case records when a job number is present.',
     },
     {
+      id: 'sf-take-case',
+      site: 'sf-queue',
+      group: 'case-page',
+      name: 'Take case',
+      description: 'Take case button under Change Case Owner: assigns the open case to you. In a queue — at once; '
+        + 'owned by a colleague — asks first (Assign to me / Cancel). The case updates on the page without a reload. '
+        + 'Salesforce does not allow a new owner in Pending status: below — what to do then.',
+      editor: 'take-case',
+      // Те же значения по умолчанию — TAKE_CASE_DEFAULTS в service-worker.js (background читает настройки сам)
+      // reloadAfter — полная перезагрузка страницы после назначения (читает только content script)
+      options: { lockedMode: 'ask', tempStatus: 'New', closedToo: false, reloadAfter: false },
+      permissions: { permissions: ['cookies'], origins: ['https://*.my.salesforce.com/*'] },
+      permissionsLabel: 'Salesforce API access',
+    },
+    {
       id: 'sf-case-info-panel',
       site: 'sf-queue',
+      group: 'case-page',
       name: 'Case ERP panel',
       description: 'Under the Case header: customer, partner (jobs completed), CM, internal notes of the job and '
         + 'staff notes of the order (click to expand). ▲! marks names from your Partners / Customers lists.',
@@ -164,6 +191,7 @@
     {
       id: 'sf-case-shipping-block',
       site: 'sf-queue',
+      group: 'case-page',
       name: 'Shipping block toggle',
       description: 'On the Case ERP panel: the Partner Shipping Block switch of the job. On — the partner cannot ship '
         + 'to the customer, Off — can. Changes ERP: every switch asks to confirm. Off by default.',
@@ -172,6 +200,7 @@
     {
       id: 'sf-child-case',
       site: 'sf-queue',
+      group: 'case-page',
       name: 'Child case',
       description: 'On the Case ERP panel: + Child case opens a short form (record type — Case Mgmt by default, '
         + 'job, subject) and creates a child case of the open case in Salesforce. Other fields get the defaults of '
@@ -183,6 +212,7 @@
     {
       id: 'sf-case-cc-check',
       site: 'sf-queue',
+      group: 'case-page',
       name: 'Additional VQC Email check',
       description: 'On Send from a Case: if the Additional VQC Email (when it differs from Web Email) is not among '
         + 'the recipients, asks to add it to CC or send without it.',
@@ -190,6 +220,7 @@
     {
       id: 'sf-case-quick-text',
       site: 'sf-queue',
+      group: 'case-page',
       name: 'Case quick text',
       description: 'Your own buttons on a Case: each inserts its text where the cursor is. Drag ⠿ to reorder.',
       editor: 'quick-text',
@@ -200,6 +231,7 @@
     {
       id: 'partner-rating',
       site: 'sf-queue',
+      group: 'partners',
       name: 'Partner rating',
       description: 'Your personal 🔴 🟡 🟢 rating of partners. Right-click a contact name (or selected text) → '
         + 'Partner rating. Stored only in this browser: use Export for a backup.',
@@ -216,8 +248,16 @@
       id: 'qcc-quick-verdict',
       site: 'qcc',
       name: 'Quick verdict',
-      description: 'Accept All / Reject All buttons in the Submit Verdict dialog: fill status, reason and quantities. '
+      description: 'Accept All / Follow up / Reject All buttons in the Submit Verdict dialog: fill status, reason and '
+        + 'quantities (Follow up — status only). '
         + 'Shows whether the Xometry CofC is stamped; Submit with ACCEPT and no stamp asks to confirm.',
+    },
+    {
+      id: 'qcc-part-info',
+      site: 'qcc',
+      name: 'Part info bar',
+      description: 'Bar in the dark page header: part number with a Copy button, and the Xometry documents for the '
+        + 'partner from ERP — ballooned drawing and report template (Formal Inspection). Click to open.',
     },
     {
       id: 'erp-placeholder',

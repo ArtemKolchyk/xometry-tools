@@ -52,6 +52,7 @@
     }
     if (!store.RATINGS[msg.rating]) return;
     const entry = await store.rate({ id, name, rating: msg.rating });
+    XT.usage.track('partner-rating', msg.rating === 'remove' ? 'remove' : 'rate');
     toast(`${store.RATINGS[msg.rating].emoji} ${entry.name || 'Partner'}${id ? '' : ' (by name)'}`);
   }
 

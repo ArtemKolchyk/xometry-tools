@@ -11,6 +11,7 @@
     paused: false,     // Pause all: все скрипты выключены, их переключатели не трогаются
     itarUser: false,   // ERP sidebar показывает карточки и для ITAR-кейсов
     adminMode: false,  // доступны скрипты с admin: true (см. registry.js)
+    usageStats: true,  // раз в час: включённые скрипты и счётчики их действий (src/background/usage-stats.js)
   };
   const prefsWithDefaults = (saved) => ({ ...PREF_DEFAULTS, ...(saved || {}) });
 

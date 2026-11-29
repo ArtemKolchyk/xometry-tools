@@ -159,7 +159,10 @@
       const field = target && target.isConnected ? target : activeEditable();
       target = null;
       if (!field) { flash(button, 'Click in a text field first'); return; }
-      if (spec.text) insertText(field, spec.text);
+      if (spec.text) {
+        insertText(field, spec.text);
+        XT.usage.track('sf-case-quick-text', 'insert');
+      }
     });
     return button;
   }

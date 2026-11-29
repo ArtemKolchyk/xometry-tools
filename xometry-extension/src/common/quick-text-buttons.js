@@ -31,19 +31,22 @@
     { id: 'tabs', name: 'Under Collapse! tabs' },
     { id: 'email', name: 'Above email editor' },
   ];
-  const DEFAULT_SLOT = 'tabs';
+  // Новые кнопки (и стандартные, пока пользователь ничего не сохранял) — над редактором письма
+  const DEFAULT_SLOT = 'email';
+  // Сохранённые кнопки без места (до появления выбора места) остаются там, где были всегда
+  const SAVED_FALLBACK_SLOT = 'tabs';
 
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
   // Цвета попадают в CSS, поэтому всё, что не #rrggbb, заменяем на первый пресет
-  function normalize(b) {
+  function normalize(b, fallbackSlot = SAVED_FALLBACK_SLOT) {
     return {
       id: String((b && b.id) || newId()),
       label: String((b && b.label) || ''),
       text: String((b && b.text) || ''),
       bg: COLOR_RE.test(b && b.bg) ? b.bg : PRESETS[0].bg,
       color: COLOR_RE.test(b && b.color) ? b.color : PRESETS[0].color,
-      slot: SLOTS.some((s) => s.id === (b && b.slot)) ? b.slot : DEFAULT_SLOT,
+      slot: SLOTS.some((s) => s.id === (b && b.slot)) ? b.slot : fallbackSlot,
     };
   }
 
@@ -53,12 +56,12 @@
     return [
       { label: 'VQC pass', text: legacy.passText || 'VQC pass', bg: '#2e844a', color: '#ffffff' },
       { label: 'PASS after corrections', text: legacy.correctionsText || 'PASS after corrections', bg: '#fcc003', color: '#181818' },
-    ].map(normalize);
+    ].map((b) => normalize(b, DEFAULT_SLOT));
   }
 
   function fromItems(items) {
     if (!Array.isArray(items[INDEX_KEY])) return defaults(items);
-    return items[INDEX_KEY].map((id) => items[ITEM_PREFIX + id]).filter(Boolean).map(normalize);
+    return items[INDEX_KEY].map((id) => items[ITEM_PREFIX + id]).filter(Boolean).map((b) => normalize(b));
   }
 
   const isOwnKey = (key) => key === INDEX_KEY || key.startsWith(ITEM_PREFIX);
@@ -74,7 +77,7 @@
     },
 
     async set(list) {
-      const buttons = list.map(normalize);
+      const buttons = list.map((b) => normalize(b));
       const items = { [INDEX_KEY]: buttons.map((b) => b.id) };
       buttons.forEach((b) => { items[ITEM_PREFIX + b.id] = b; });
       const stale = Object.keys(await chrome.storage.sync.get(null))

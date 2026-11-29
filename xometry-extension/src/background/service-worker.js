@@ -2,6 +2,9 @@
 // Принимает только URL из разрешённых доменов, чтобы не быть прокси для произвольных запросов.
 'use strict';
 
+// Реестр скриптов (значения по умолчанию переключателей) и статистика включённых скриптов
+importScripts('/src/common/registry.js', '/src/background/usage-stats.js');
+
 const ERP_API_ORIGINS = ['https://api.xometry.com/', 'https://www.xometry.com/api/'];
 const OPEN_TAB_ORIGINS = ['https://www.xometry.com/'];
 const AUTH_KEY = 'xt:erpAuth';   // последний известный статус входа в ERP, показывается в popup
@@ -136,7 +139,10 @@ function erpGraphql(operation, id, fresh, value) {
   if (!op.mutation) return memoized(`GQL ${operation} ${id}`, fresh, run);
   return scriptEnabled(op.requiresScript).then((on) => {
     if (!on) throw new Error('Turn on the script in the extension popup first');
-    return run().finally(() => op.invalidates(id).forEach((key) => memo.delete(key)));
+    return run().then((data) => {
+      usageCount(op.requiresScript, operation === 'UpdateVirtualInspection' ? 'toggle' : 'write').catch(() => {});
+      return data;
+    }).finally(() => op.invalidates(id).forEach((key) => memo.delete(key)));
   });
 }
 
@@ -164,7 +170,7 @@ async function sfSession(pageUrl) {
   const m = SF_LIGHTNING_HOST_RE.exec(new URL(pageUrl).hostname);
   if (!m) throw new Error('Not a Salesforce Lightning page');
   const apiOrigin = `https://${m[1]}.my.salesforce.com`;
-  const noAccess = 'No Salesforce API access: grant it in the popup (SF queue → Salesforce API access)';
+  const noAccess = 'No Salesforce API access: grant it in the popup (Salesforce → Salesforce API access)';
   if (!chrome.cookies) throw new Error(noAccess);
   const sid = await chrome.cookies.get({ url: apiOrigin, name: 'sid' }).catch(() => null);
   if (!sid) throw new Error(`${noAccess}, or log in to Salesforce again`);
@@ -512,6 +518,10 @@ async function sfCreateChildCase(pageUrl, input) {
     newOwner = { id: users[0].Id, name: users[0].Name };
   }
 
+  // Владелец родительского кейса — до создания: автоматика Salesforce (flow / триггер на дочерний кейс или пост)
+  // может его сменить; в конце вернём как было
+  const parentOwnerBefore = await sfParentOwner(session, parentId).catch(() => null);
+
   // Сначала владелец — тот, кто создаёт (как в форме New Case): правила назначения не запускаем, чтобы они его не сменили
   const created = await sfFetch(session, '/sobjects/Case', {
     method: 'POST', body: fields, headers: { 'Sforce-Auto-Assign': 'FALSE' },
@@ -545,6 +555,15 @@ async function sfCreateChildCase(pageUrl, input) {
     }
   }
 
+  // Родительский кейс должен остаться у прежнего владельца. Проверяем сейчас и ещё раз чуть позже:
+  // автоматика Salesforce может сработать не сразу
+  const parentOwner = await sfKeepParentOwner(session, parentId, parentOwnerBefore);
+  PARENT_OWNER_RECHECK_MS.forEach((ms) => setTimeout(() => {
+    sfKeepParentOwner(session, parentId, parentOwnerBefore).then((r) => {
+      if (r) console.warn('[XT] parent case owner changed later', parentId, r);
+    });
+  }, ms));
+
   return {
     id: created.id,
     caseNumber: (row && row.CaseNumber) || '',
@@ -553,6 +572,153 @@ async function sfCreateChildCase(pageUrl, input) {
     post,
     parentPost,
     ownerChange,
+    parentOwner,
+  };
+}
+
+const PARENT_OWNER_RECHECK_MS = [5000, 20000];
+
+// { id, name } владельца кейса (пользователь или очередь)
+async function sfParentOwner(session, caseId) {
+  const [row] = await sfQuery(session, `SELECT OwnerId, Owner.Name FROM Case WHERE Id = '${caseId}'`);
+  return row && row.OwnerId ? { id: row.OwnerId, name: (row.Owner && row.Owner.Name) || '' } : null;
+}
+
+// Владелец сменился — возвращаем прежнего. → null (не менялся / не проверить) |
+// { restored: true, changedTo } | { restored: false, changedTo, error }
+async function sfKeepParentOwner(session, caseId, before) {
+  if (!before) return null;
+  let now;
+  try {
+    now = await sfParentOwner(session, caseId);
+  } catch (e) {
+    return null;
+  }
+  if (!now || now.id === before.id) return null;
+  try {
+    await sfFetch(session, `/sobjects/Case/${caseId}`, {
+      method: 'PATCH', body: { OwnerId: before.id }, headers: { 'Sforce-Auto-Assign': 'FALSE' },
+    });
+    return { restored: true, changedTo: now.name, owner: before.name };
+  } catch (e) {
+    return { restored: false, changedTo: now.name, owner: before.name, error: e.message.replace(/^Salesforce API: /, '') };
+  }
+}
+
+// ---------------- Take case: назначить открытый кейс на себя ----------------
+// Занят = владелец — другой пользователь (005…). Очередь (00G…) — свободен. Запись — только при включённом скрипте.
+const TAKE_CASE_SCRIPT = 'sf-take-case';
+const meCache = new Map();   // apiOrigin → Promise<{ id, name }>
+
+function sfMe(session) {
+  if (!meCache.has(session.apiOrigin)) {
+    const p = sfFetch(session, '/chatter/users/me').then((u) => ({ id: u.id, name: u.name || u.displayName || '' }));
+    meCache.set(session.apiOrigin, p);
+    p.catch(() => meCache.delete(session.apiOrigin));
+  }
+  return meCache.get(session.apiOrigin);
+}
+
+// Сравнение 15- и 18-символьных Id
+const sameId = (a, b) => !!a && !!b && String(a).slice(0, 15) === String(b).slice(0, 15);
+
+// Правило org-а: кейс в этих статусах (и закрытый) передать нельзя — сначала сменить статус
+const SF_NO_TRANSFER_STATUS_RE = /^(pending|solved|closed)$/i;
+
+// → { ownerId, ownerName, status, locked, state: 'mine' | 'queue' | 'taken', me }
+async function sfCaseOwnerState(session, caseId) {
+  const [row] = await sfQuery(session, `SELECT OwnerId, Owner.Name, Status, IsClosed FROM Case WHERE Id = '${caseId}'`);
+  if (!row) throw new Error('Case not found');
+  const me = await sfMe(session);
+  const ownerId = row.OwnerId;
+  const state = sameId(ownerId, me.id) ? 'mine' : /^005/.test(ownerId) ? 'taken' : 'queue';
+  const status = row.Status || '';
+  return {
+    ownerId, ownerName: (row.Owner && row.Owner.Name) || '', status,
+    locked: !!row.IsClosed || SF_NO_TRANSFER_STATUS_RE.test(status.trim()),
+    state, me: me.name,
+  };
+}
+
+// Настройки скрипта (как options в registry.js): что делать с кейсом, который нельзя передать из-за статуса.
+// lockedMode: 'ask' — предложить «сменить статус на время» | 'auto' — делать сразу | 'off' — только объяснить.
+// tempStatus — временный статус; closedToo — так же и для Solved / Closed (по умолчанию только Pending).
+const TAKE_CASE_DEFAULTS = { lockedMode: 'ask', tempStatus: 'New', closedToo: false };
+
+async function takeCaseOptions() {
+  const key = `xt:options:${TAKE_CASE_SCRIPT}`;
+  const o = { ...TAKE_CASE_DEFAULTS, ...((await chrome.storage.sync.get(key))[key] || {}) };
+  if (!['ask', 'auto', 'off'].includes(o.lockedMode)) o.lockedMode = TAKE_CASE_DEFAULTS.lockedMode;
+  o.tempStatus = String(o.tempStatus || '').trim().slice(0, 40) || TAKE_CASE_DEFAULTS.tempStatus;
+  return o;
+}
+
+// Для запертого кейса: можно ли (и как) обойти через временный статус. 'off' — нельзя
+function lockedModeFor(state, opts) {
+  if (!state.locked) return null;
+  const pending = /^pending$/i.test(state.status.trim());
+  if (!pending && !opts.closedToo) return 'off';
+  if (SF_NO_TRANSFER_STATUS_RE.test(opts.tempStatus)) return 'off';   // временный статус тоже запертый
+  return opts.lockedMode;
+}
+
+async function takeCaseAllowed(caseId) {
+  if (!(await scriptEnabled(TAKE_CASE_SCRIPT))) throw new Error('Turn on "Take case" in the extension popup first');
+  if (!SF_CASE_ID_RE.test(String(caseId || ''))) throw new Error('Case not found');
+}
+
+// Состояние + как поступить с запертым кейсом (lockedMode) и каким будет временный статус
+async function caseStateWithMode(session, caseId) {
+  const [state, opts] = await Promise.all([sfCaseOwnerState(session, caseId), takeCaseOptions()]);
+  return { ...state, lockedMode: lockedModeFor(state, opts), tempStatus: opts.tempStatus };
+}
+
+async function sfTakeCaseState(pageUrl, caseId) {
+  await takeCaseAllowed(caseId);
+  return caseStateWithMode(await sfSession(pageUrl), caseId);
+}
+
+const apiError = (e) => e.message.replace(/^Salesforce API: /, '');
+const patchCase = (session, caseId, body) => sfFetch(session, `/sobjects/Case/${caseId}`, {
+  method: 'PATCH', body, headers: { 'Sforce-Auto-Assign': 'FALSE' },
+});
+
+// expectedOwnerId — владелец, которого видел пользователь, когда соглашался. Сменился за это время
+// (кейс взял кто-то ещё) — не переназначаем, а возвращаем новое состояние: { conflict: true, ... }
+// viaStatus — пользователь согласился (или в настройках «auto») сменить статус на время:
+//   статус → временный (New) → владелец → я → статус обратно. Не вышло сменить владельца — статус возвращаем.
+async function sfTakeCase(pageUrl, caseId, expectedOwnerId, viaStatus) {
+  await takeCaseAllowed(caseId);
+  const session = await sfSession(pageUrl);
+  const now = await caseStateWithMode(session, caseId);
+  if (now.state === 'mine') return { ...now, taken: true };
+  if (!sameId(now.ownerId, expectedOwnerId)) return { ...now, conflict: true };
+  const me = await sfMe(session);
+
+  if (!now.locked) {
+    await patchCase(session, caseId, { OwnerId: me.id });
+    return { ...(await sfCaseOwnerState(session, caseId)), taken: true };
+  }
+  if (!viaStatus || now.lockedMode === 'off') return now;   // страница объяснит или спросит
+
+  const from = now.status;
+  try {
+    await patchCase(session, caseId, { Status: now.tempStatus });
+  } catch (e) {
+    throw new Error(`Could not set status ${now.tempStatus}: ${apiError(e)}`);
+  }
+  try {
+    await patchCase(session, caseId, { OwnerId: me.id });
+  } catch (e) {
+    const back = await patchCase(session, caseId, { Status: from }).then(() => '', apiError);
+    throw new Error(`Owner not changed: ${apiError(e)}`
+      + (back ? `. Status is still ${now.tempStatus} (could not set ${from} back: ${back})` : `. Status is ${from} again`));
+  }
+  const restoreError = await patchCase(session, caseId, { Status: from }).then(() => '', apiError);
+  return {
+    ...(await sfCaseOwnerState(session, caseId)),
+    taken: true,
+    viaStatus: { from, temp: now.tempStatus, restored: !restoreError, error: restoreError },
   };
 }
 
@@ -626,12 +792,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg && /^SF_TAKE_CASE(_STATE)?$/.test(msg.type) && sender.url) {
+    const run = msg.type === 'SF_TAKE_CASE_STATE' ? sfTakeCaseState(sender.url, msg.caseId)
+      : sfTakeCase(sender.url, msg.caseId, msg.expectedOwnerId, !!msg.viaStatus);
+    run.then(
+      (data) => {
+        if (msg.type === 'SF_TAKE_CASE' && data && data.taken) usageCount(TAKE_CASE_SCRIPT, 'take').catch(() => {});
+        sendResponse({ ok: true, data });
+      },
+      (err) => sendResponse({ ok: false, error: err.message }),
+    );
+    return true;
+  }
+
   if (msg && /^SF_(CHILD_CASE_META|CHILD_CASE_INFO|CREATE_CHILD_CASE)$/.test(msg.type) && sender.url) {
     const run = msg.type === 'SF_CHILD_CASE_META' ? sfChildCaseMeta(sender.url)
       : msg.type === 'SF_CHILD_CASE_INFO' ? sfChildCaseInfo(sender.url, msg.parentId, msg.names)
       : sfCreateChildCase(sender.url, msg.input);
     run.then(
-      (data) => sendResponse({ ok: true, data }),
+      (data) => {
+        if (msg.type === 'SF_CREATE_CHILD_CASE') usageCount('sf-child-case', 'create').catch(() => {});
+        sendResponse({ ok: true, data });
+      },
       (err) => sendResponse({ ok: false, error: err.message }),
     );
     return true;

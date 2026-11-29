@@ -127,6 +127,37 @@ body.in-tab .app { max-height: none; margin: 24px auto; border: 1px solid var(--
 .script-head .name { flex: 1; font-weight: 600; }
 .script p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 
+/* Компактный список скриптов: разделы, строки, › — экран настроек */
+.group-head {
+  margin: 4px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted);
+}
+.group:first-child .group-head { margin-top: 0; }
+.rows { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.row { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 4px 6px 12px; }
+.row + .row { border-top: 1px solid var(--border); }
+.row.stub { opacity: .6; padding-right: 12px; }
+.row-text { flex: 1; min-width: 0; }
+.row-text.clickable { cursor: pointer; }
+.row:hover .row-text.clickable .row-name { color: var(--accent); }
+.row-title { display: flex; align-items: center; gap: 6px; }
+.row-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-desc { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-open {
+  width: 26px; height: 26px; flex: none; padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer;
+}
+.row-open:hover { background: var(--accent-soft); color: var(--accent); }
+.badge.warn { background: #fef1d6; color: #8c4b02; }
+@media (prefers-color-scheme: dark) { .badge.warn { background: #4a3510; color: #f9c86b; } }
+
+/* Экран настроек скрипта */
+.back {
+  align-self: flex-start; padding: 2px 6px; margin-left: -6px; border: 0; border-radius: 4px;
+  background: transparent; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer;
+}
+.back:hover { background: var(--accent-soft); }
+
 .script-actions { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
 .script-actions .muted { margin-left: auto; }
 
@@ -299,6 +330,7 @@ body.in-tab .app { max-height: none; margin: 24px auto; border: 1px solid var(--
   border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--text); font: inherit;
 }
 .ar-num { width: 64px; }
+.tc-status { flex: none; width: 140px; }
 
 /* Редактор кнопок Case quick text */
 .qt-list { display: flex; flex-direction: column; gap: 6px; width: 100%; }

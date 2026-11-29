@@ -27,7 +27,7 @@
   const SITE_ALL = 'all';
   const SITE_CUSTOM = 'custom';
 
-  // Сайт «SF queue» — это весь *.lightning.force.com, включая открытые кейсы. Для правил, которые нужны
+  // Сайт «Salesforce» — это весь *.lightning.force.com, включая открытые кейсы. Для правил, которые нужны
   // только в очереди или только в кейсе, — отдельные страницы (Salesforce — SPA, адрес проверяется на каждом скане)
   const PAGES = [
     { id: 'sf-case-list', name: 'SF: case lists (queue) only', re: /^https:\/\/[^/]+\.lightning\.force\.com\/lightning\/o\/Case\/list/i },
