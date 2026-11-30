@@ -14,7 +14,45 @@ const els = {
   erpStatus: document.getElementById('erp-status'),
   version: document.getElementById('version'),
   message: document.getElementById('message'),
+  help: document.getElementById('help'),
+  news: document.getElementById('news'),
 };
+
+// ---------------- Гайд (src/guide/guide.html) ----------------
+// anchor — id раздела: id скрипта, сайта (sf-queue, qcc, general, settings) или watchlist; query — '?from=…'
+function openGuide(anchor = '', query = '') {
+  const url = chrome.runtime.getURL(`src/guide/guide.html${query}${anchor ? `#${anchor}` : ''}`);
+  return chrome.tabs.create({ url });
+}
+
+// Раздел гайда для того, что сейчас открыто в popup
+function guideAnchor() {
+  if (openScriptId) return openScriptId;
+  const site = registry.getSite(selectedSiteId);
+  if (!site) return '';
+  return site.page === 'watchlist' ? 'watchlist' : site.id;
+}
+
+// После обновления: background кладёт прежнюю версию в xt:whatsNewFrom и ставит на иконку NEW
+const WHATS_NEW_KEY = 'xt:whatsNewFrom';
+
+async function dismissNews() {
+  els.news.hidden = true;
+  await chrome.storage.local.remove(WHATS_NEW_KEY);
+  await chrome.action.setBadgeText({ text: '' });
+}
+
+async function renderNews() {
+  const { [WHATS_NEW_KEY]: from } = await chrome.storage.local.get(WHATS_NEW_KEY);
+  if (!from) return;
+  const current = chrome.runtime.getManifest().version;
+  const open = el('a', { textContent: 'What\'s new' });
+  open.addEventListener('click', () => { openGuide('whats-new', `?from=${encodeURIComponent(from)}`); dismissNews(); });
+  const close = el('button', { type: 'button', className: 'news-close', textContent: '×', title: 'Hide' });
+  close.addEventListener('click', dismissNews);
+  els.news.replaceChildren(`Updated to v${current} · `, open, ' · reload open Salesforce and QC Center tabs', close);
+  els.news.hidden = false;
+}
 
 let enabled = {};
 let prefs = {};             // общие настройки со страницы Settings (XT.prefs)
@@ -156,7 +194,12 @@ function renderPermissions(script) {
   const label = script.permissionsLabel || 'Extra access';
   chrome.permissions.contains(script.permissions).then((granted) => {
     if (granted) {
-      box.append(el('span', { className: 'muted', textContent: `${label}: granted` }));
+      // Отозвать — для всех скриптов сразу (доступ общий); заодно так проверяют плашку «нужен доступ»
+      const revoke = el('a', { textContent: 'Revoke', title: 'Take back this access (for all tools that use it)' });
+      revoke.addEventListener('click', () => chrome.permissions.remove(script.permissions)
+        .then((ok) => { showMessage(ok ? `${label} revoked` : `${label}: could not revoke`, !ok); renderScripts(); })
+        .catch((e) => showMessage(e.message, true)));
+      box.append(el('span', { className: 'muted' }, [`${label}: granted · `, revoke]));
       return;
     }
     const btn = el('button', { type: 'button', className: 'btn', textContent: `Grant ${label.toLowerCase()}` });
@@ -197,6 +240,7 @@ function renderScriptDetail(site, script) {
   if (script.editor === 'quick-text') card.append(renderQuickTextEditor());
   if (script.editor === 'partner-rating') card.append(renderPartnerRatingEditor());
   if (script.editor === 'take-case') card.append(renderTakeCaseEditor(script.id));
+  if (script.editor === 'new-case') card.append(renderNewCaseEditor(script.id));
   if (script.permissions) card.append(renderPermissions(script));
 
   if (script.actions && script.actions.length) {
@@ -290,16 +334,20 @@ function renderScripts() {
 
   if (site.settings) {
     els.scripts.replaceChildren(...renderSettingsPage(prefs, refreshState));
+    renderAccessBanner();
     return;
   }
   if (site.page === 'watchlist') {
     els.scripts.replaceChildren(...renderWatchlistPage(site.kind));
+    renderAccessBanner();
     return;
   }
 
   const open = openScriptId && visibleScripts(site.id).find((s) => s.id === openScriptId && !s.stub);
   if (!open) openScriptId = null;
   els.scripts.replaceChildren(...(open ? renderScriptDetail(site, open) : renderScriptList(site)));
+
+  renderAccessBanner();
 
   if (prefs.paused) {
     const resume = el('a', { textContent: 'Resume' });
@@ -310,6 +358,37 @@ function renderScripts() {
     });
     els.scripts.prepend(el('div', { className: 'banner' }, ['All scripts are paused in Settings · ', resume]));
   }
+}
+
+// Баннер над списком на любой странице popup: включены скрипты, которым нужен доступ Salesforce API
+// (permissionsRequired), а он не выдан. Доступ общий — одна кнопка на все
+const SF_API_ACCESS = { permissions: ['cookies'], origins: ['https://*.my.salesforce.com/*'] };
+
+function renderAccessBanner() {
+  if (prefs.paused) return;
+  const needed = registry.scripts.filter((s) => s.permissionsRequired && enabled[s.id]
+    && registry.scriptAvailable(s, prefs.adminMode));
+  if (!needed.length) return;
+  const target = els.scripts;
+  chrome.permissions.contains(SF_API_ACCESS).then((granted) => {
+    if (granted || target.querySelector('.banner.access')) return;
+    const grant = el('a', { textContent: 'Grant' });
+    grant.addEventListener('click', () => chrome.permissions.request(SF_API_ACCESS)
+      .then((ok) => {
+        showMessage(ok ? 'Salesforce API access granted' : 'Salesforce API access not granted', !ok);
+        renderScripts();
+      })
+      .catch((e) => showMessage(e.message, true)));
+    const why = el('a', { textContent: 'Why?' });
+    why.addEventListener('click', () => openGuide('sf-api-access'));
+    const names = needed.map((s) => s.name).join(', ');
+    const banner = el('div', { className: 'banner access' }, [
+      `${needed.length} tool${needed.length > 1 ? 's' : ''} need${needed.length > 1 ? '' : 's'} Salesforce API access · `,
+      grant, ' · ', why,
+    ]);
+    banner.title = names;
+    target.prepend(banner);
+  }).catch(() => {});
 }
 
 // После изменений на странице Settings: перечитать состояние и перерисовать
@@ -350,6 +429,8 @@ async function init() {
   selectedSiteId = currentSiteId || registry.sites[0].id;
   els.version.textContent = `v${chrome.runtime.getManifest().version}`;
   setupAdminUnlock();
+  els.help.addEventListener('click', () => openGuide(guideAnchor()));
+  renderNews().catch(() => {});
   await refreshState();
 }
 

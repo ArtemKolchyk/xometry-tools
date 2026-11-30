@@ -3,7 +3,7 @@
 'use strict';
 
 // Реестр скриптов (значения по умолчанию переключателей) и статистика включённых скриптов
-importScripts('/src/common/registry.js', '/src/background/usage-stats.js');
+importScripts('/src/common/registry.js', '/src/background/usage-stats.js', '/src/background/new-case-alert.js');
 
 const ERP_API_ORIGINS = ['https://api.xometry.com/', 'https://www.xometry.com/api/'];
 const OPEN_TAB_ORIGINS = ['https://www.xometry.com/'];
@@ -153,7 +153,12 @@ async function scriptEnabled(scriptId, { admin = false } = {}) {
   const items = await chrome.storage.sync.get(['xt:enabled', 'xt:prefs']);
   const prefs = items['xt:prefs'] || {};
   if (admin && !prefs.adminMode) return false;
-  return !prefs.paused && !!(items['xt:enabled'] || {})[scriptId];
+  if (prefs.paused) return false;
+  // Как XT.settings (withDefaults): переключатель, который ни разу не трогали, — значение по умолчанию из registry
+  const saved = items['xt:enabled'] || {};
+  if (scriptId in saved) return !!saved[scriptId];
+  const script = globalThis.XT.registry.scripts.find((s) => s.id === scriptId);
+  return !!script && !script.stub && script.defaultEnabled !== false;
 }
 
 // ---------------- Salesforce API: история кейсов (Case timeline, админский скрипт) ----------------
@@ -736,6 +741,51 @@ const RATE_PREFIX = 'xt-rate:';
 // Кеши прежних форматов: их уже никто не читает, а значит и не чистит по сроку — удаляем при обновлении
 const LEGACY_CACHE_PREFIXES = ['erpcustomer1:'];
 
+// ---------------- Доступ Salesforce API ----------------
+// granted — выдан ли; needed — названия включённых скриптов, которые без него не работают (permissionsRequired)
+async function sfAccessState() {
+  const granted = await chrome.permissions.contains(SF_API_ACCESS);
+  const items = await chrome.storage.sync.get(['xt:enabled', 'xt:prefs']);
+  const prefs = items['xt:prefs'] || {};
+  const on = prefs.paused ? [] : enabledScripts(items['xt:enabled'] || {}, prefs);   // usage-stats.js
+  const needed = XT.registry.scripts.filter((s) => s.permissionsRequired && on.includes(s.id)).map((s) => s.name);
+  return { granted, needed };
+}
+
+// Доступ выдали (окно grant.html или popup) — сказать открытым вкладкам: Take case продолжит, плашка скроется
+chrome.permissions.onAdded.addListener(async () => {
+  if (!(await chrome.permissions.contains(SF_API_ACCESS).catch(() => false))) return;
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  tabs.forEach((t) => chrome.tabs.sendMessage(t.id, { type: 'XT_SF_ACCESS_GRANTED' }).catch(() => {}));
+});
+
+// ---------------- Гайд и What's new ----------------
+// Первая установка — открыть гайд; обновление — NEW на иконке и баннер в popup (src/popup/popup.js), пока его
+// не откроют или не закроют. xt:whatsNewFrom — версия, с которой обновились (несколько обновлений подряд: самая старая)
+const WHATS_NEW_KEY = 'xt:whatsNewFrom';
+const NEW_BADGE = () => chrome.action.setBadgeText({ text: 'NEW' })
+  .then(() => chrome.action.setBadgeBackgroundColor({ color: '#2e844a' })).catch(() => {});
+
+chrome.runtime.onInstalled.addListener(async (details) => {
+  try {
+    if (details.reason === 'install') {
+      await chrome.tabs.create({ url: chrome.runtime.getURL('src/guide/guide.html#getting-started') });
+    } else if (details.reason === 'update' && details.previousVersion
+      && details.previousVersion !== chrome.runtime.getManifest().version) {
+      const { [WHATS_NEW_KEY]: from } = await chrome.storage.local.get(WHATS_NEW_KEY);
+      if (!from) await chrome.storage.local.set({ [WHATS_NEW_KEY]: details.previousVersion });
+      await NEW_BADGE();
+    }
+  } catch (e) {
+    console.warn('[XT] guide / what\'s new', e);
+  }
+});
+
+// Значок на иконке не переживает перезапуск браузера — вернуть, если What's new ещё не смотрели
+chrome.runtime.onStartup.addListener(() => {
+  chrome.storage.local.get(WHATS_NEW_KEY).then((items) => { if (items[WHATS_NEW_KEY]) NEW_BADGE(); }).catch(() => {});
+});
+
 chrome.runtime.onInstalled.addListener(() => {
   chrome.storage.local.get(null).then((items) => {
     const stale = Object.keys(items).filter((k) => LEGACY_CACHE_PREFIXES.some((p) => k.startsWith(p)));
@@ -784,8 +834,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
-  // Окно выдачи доступа к Salesforce API (форма Child case): запросить разрешение можно только по клику
-  // на странице расширения, из content script нельзя
+  // Выдан ли доступ Salesforce API и каким включённым скриптам он нужен (плашка salesforce-access-hint.js)
+  if (msg && msg.type === 'SF_ACCESS_STATE') {
+    sfAccessState().then(
+      (data) => sendResponse({ ok: true, data }),
+      (err) => sendResponse({ ok: false, error: err.message }),
+    );
+    return true;
+  }
+
+  // Гайд на нужном разделе (страницы расширения из content script не открыть)
+  if (msg && msg.type === 'OPEN_GUIDE') {
+    const anchor = /^[a-z0-9-]{1,40}$/.test(String(msg.anchor || '')) ? `#${msg.anchor}` : '';
+    const props = { url: chrome.runtime.getURL(`src/guide/guide.html${anchor}`), active: true };
+    if (sender.tab) { props.index = sender.tab.index + 1; props.openerTabId = sender.tab.id; }
+    chrome.tabs.create(props).then(() => sendResponse({ ok: true }), (err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  // Окно выдачи доступа к Salesforce API (форма Child case, Take case, плашка): запросить разрешение можно только
+  // по клику на странице расширения, из content script нельзя
   if (msg && msg.type === 'OPEN_SF_GRANT') {
     chrome.windows.create({ url: chrome.runtime.getURL('src/popup/grant.html'), type: 'popup', width: 440, height: 260 })
       .then(() => sendResponse({ ok: true }), (err) => sendResponse({ ok: false, error: err.message }));

@@ -20,8 +20,11 @@ const STATS_NAME_EVERY_MS = 24 * 60 * 60 * 1000;
 const STATS_TRACKED = [
   'sf-take-case', 'sf-child-case', 'sf-case-shipping-block', 'sf-case-quick-text', 'sf-case-erp-button',
   'sf-case-cc-check', 'sf-case-info-panel', 'partner-rating', 'qcc-quick-verdict', 'qcc-part-info', 'auto-refresh',
+  'sf-new-case-alert',
 ];
 const STATS_NAME_RE = /^[a-z0-9-]{1,40}$/;
+// Доступ Salesforce API (опциональные разрешения скриптов в registry.js); его же проверяет service-worker.js
+const SF_API_ACCESS = { permissions: ['cookies'], origins: ['https://*.my.salesforce.com/*'] };
 
 // Включённые скрипты — как их видит XT.settings.watch (src/common/settings.js): переключатель с учётом
 // значения по умолчанию, Pause all и админского режима
@@ -101,6 +104,7 @@ async function sendUsageStats({ force = false } = {}) {
     version: chrome.runtime.getManifest().version,
     paused: !!prefs.paused,
     admin: !!prefs.adminMode,
+    sfApi: await chrome.permissions.contains(SF_API_ACCESS).catch(() => false),
     enabled: enabledScripts(sync['xt:enabled'] || {}, prefs),
     tracked: STATS_TRACKED,
     counts,
@@ -133,6 +137,11 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg && msg.type === 'XT_USAGE') usageCount(String(msg.script), String(msg.action)).catch(() => {});
   if (msg && msg.type === 'XT_USAGE_HELLO' && sender.url) usageHello(sender.url).catch(() => {});
   return false;
+});
+
+// Доступ выдали: имя узнать при следующей странице Salesforce и отправить статистику сразу (флаг sfApi)
+chrome.permissions.onAdded.addListener(() => {
+  chrome.storage.local.remove([STATS_NAME_KEY, STATS_SENT_KEY]).catch(() => {});
 });
 
 // При каждом пробуждении service worker (он просыпается от сообщений страниц) — проверка раз в час

@@ -160,6 +160,7 @@ body.in-tab .app { max-height: none; margin: 24px auto; border: 1px solid var(--
 
 .script-actions { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
 .script-actions .muted { margin-left: auto; }
+.script-actions .muted a { color: var(--accent); cursor: pointer; }
 
 .btn {
   height: 26px;
@@ -178,6 +179,27 @@ body.in-tab .app { max-height: none; margin: 24px auto; border: 1px solid var(--
 /* Плашка «All scripts are paused» над скриптами сайта */
 .banner { padding: 6px 10px; border-radius: 6px; background: var(--accent-soft); font-size: 12px; }
 .banner a { color: var(--accent); cursor: pointer; }
+
+/* Кнопка гайда в заголовке и баннер What's new после обновления */
+.help {
+  margin-left: auto; align-self: center;
+  width: 22px; height: 22px; flex: none; padding: 0;
+  border: 1px solid var(--border); border-radius: 50%;
+  background: var(--bg); color: var(--muted);
+  font: 600 12px/20px system-ui, "Segoe UI", Arial, sans-serif; cursor: pointer;
+}
+.help:hover { color: var(--accent); border-color: var(--accent); }
+.nc-hint { margin-top: 6px; }
+.nc-hint.warn { color: var(--bad); }
+.nc-hint a { color: var(--accent); cursor: pointer; }
+.banner.access { background: #fdf1df; color: #7a4a00; }
+@media (prefers-color-scheme: dark) { .banner.access { background: #3a2e1b; color: #f0b252; } }
+.banner.news { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
+.banner.news[hidden] { display: none; }
+.news-close {
+  margin-left: auto; padding: 0 4px; border: none; background: none;
+  color: var(--muted); font-size: 14px; cursor: pointer;
+}
 
 /* Страница Settings */
 .set-status { margin-top: 6px; font-size: 12px; }

@@ -15,31 +15,8 @@ const SYNC_SECTIONS = [
   { id: 'watchlist', name: 'Partners and customers', match: (k) => k.startsWith('xt:watchlist:') },
 ];
 
-const CHANGELOG = [
-  ['0.8.0', 'Queue summary: a bar in the case list header with total cases, ITAR / non-ITAR, cases by '
-    + 'status and overdue cases, whose rows can be colored. Overdue: your number of hours (set on the bar) since the '
-    + 'case appeared in the queue or since its last Pending.'],
-  ['0.7.3','QC Center quick verdict: shows whether the Xometry CofC is stamped; submitting ACCEPT without '
-    + 'the stamp asks to confirm.'],
-  ['0.7.2', 'Case ERP panel: real Partner Shipping Block state; switch it right from the Case with the new '
-    + '"Shipping block toggle" (off by default, asks to confirm). Text highlighter: rules can be limited to case lists '
-    + '(queue) or to an open Case.'],
-  ['0.7.1', 'Faster: less work on Salesforce pages (nothing runs in background tabs, highlights recalculate only '
-    + 'when the page changes), repeated ERP requests are merged. ERP sidebar More shows the CM.'],
-  ['0.7.0', 'Case ERP panel: under the Case header — customer, partner with jobs completed, CM, internal notes '
-    + 'of the job and staff notes of the order; ▲! for names from your Partners / Customers lists.'],
-  ['0.6.0', 'Partners and Customers: your own lists with notes (bottom of the menu); matching ERP sidebar cards '
-    + 'get a ▲! sign, the note shows on hover and in More. Additional VQC Email check: on Send from a Case, '
-    + 'asks to add the Additional VQC Email to CC.'],
-  ['0.5.1', 'Partner rating: compact popup (color filters, search, recent), full list on its own page '
-    + '(Manage all): sortable table, inline edit, import.'],
-  ['0.5.0', 'Partner rating: your own 🔴 🟡 🟢 marks via right-click on a contact name. '
-    + 'Auto refresh: only clicks and key presses count as activity; never reloads while you write an email.'],
-  ['0.4.0', 'Settings: pause all, ITAR user, ERP and cache, backup, storage usage, about. '
-    + 'Highlighter: rule names, several texts per rule, per-site rules.'],
-  ['0.3.0', 'Own quick text buttons with page places and arrange mode; QC Center quick verdict.'],
-  ['0.2.0', 'ERP sidebar, Open in ERP button, text highlighter, auto refresh.'],
-];
+// История версий — src/common/changelog.js (её же показывает гайд); в About — последние версии
+const CHANGELOG_IN_ABOUT = 5;
 
 function settingsCard(title, description, children = [], headExtra = []) {
   const head = el('div', { className: 'script-head' }, [el('span', { className: 'name', textContent: title }), ...headExtra]);
@@ -247,9 +224,12 @@ function aboutCard() {
     el('p', { className: 'about-sub', textContent: 'Quick tips' }),
     el('ul', { className: 'changelog' }, QUICK_TIPS.map(([name, text]) => el('li', {}, [el('b', { textContent: name }), ` — ${text}`]))),
     el('p', { className: 'about-sub', textContent: 'What\'s new' }),
-    el('ul', { className: 'changelog' }, CHANGELOG.map(([v, text]) => el('li', {}, [el('b', { textContent: `v${v}` }), ` — ${text}`]))),
+    el('ul', { className: 'changelog' }, XT.changelog.slice(0, CHANGELOG_IN_ABOUT).map(([v, items]) =>
+      el('li', {}, [el('b', { textContent: `v${v}` }), ` — ${items.map(([text]) => text).join(' ')}`]))),
     el('p', { className: 'muted', textContent: `Xometry Tools v${version} · © 2026 by Artem Kolchyk. All rights reserved` }),
     el('div', { className: 'script-actions' }, [
+      settingsButton('User guide', () => openGuide()),
+      settingsButton('All changes', () => openGuide('whats-new')),
       settingsButton('GitHub repository', () => chrome.tabs.create({ url: GITHUB_URL })),
     ]),
   ]);

@@ -90,8 +90,35 @@
   }
 
   const caseId = () => (CASE_PATH_RE.exec(location.pathname) || [])[1] || null;
-  const error = (err) => showPop(`<span style="color:#8e030f">⚠ ${escapeHtml(err.message || err)}</span>`
-    + (/API access/.test(err.message || '') ? ` <a data-a="grant" style="color:#0176d3;cursor:pointer">Grant access</a>` : ''));
+
+  // Нет доступа Salesforce API: сразу открыть окно выдачи; когда доступ выдадут (XT_SF_ACCESS_GRANTED) —
+  // взять кейс без второго клика, если пользователь всё ещё на этом кейсе
+  const NO_ACCESS_RE = /No Salesforce API access/i;
+  let retryCaseId = null;
+
+  function askAccess(err) {
+    const noSession = /log in to Salesforce again/i.test(err.message || '');
+    if (!noSession) XT.sendToBackground({ type: 'OPEN_SF_GRANT' }).catch(() => {});
+    retryCaseId = noSession ? null : caseId();
+    showPop(noSession
+      ? `<span style="color:#8e030f">⚠ ${escapeHtml(err.message)}</span>`
+      : '<div><b>Take case needs Salesforce API access</b> (once).</div>'
+        + `<div style="${NOTE}">In the window that opened, press <b>Allow</b> — the case is taken right after. `
+        + '<a data-a="grant" style="color:#0176d3;cursor:pointer">Open the window again</a></div>');
+  }
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg && msg.type === 'XT_SF_ACCESS_GRANTED' && retryCaseId) {
+      const again = retryCaseId === caseId();
+      retryCaseId = null;
+      if (again && running) onClick();
+      else hidePop();
+    }
+    return false;
+  });
+
+  const error = (err) => (NO_ACCESS_RE.test(err.message || '') ? askAccess(err)
+    : showPop(`<span style="color:#8e030f">⚠ ${escapeHtml(err.message || err)}</span>`));
 
   let expectedViaStatus = false;
   const GO = `${BTN};border:1px solid #2e844a;background:#2e844a;color:#fff`;

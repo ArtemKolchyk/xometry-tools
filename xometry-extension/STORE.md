@@ -17,6 +17,7 @@ Internal helper tools for the Xometry VQC team. Requires access to Xometry ERP.
 Salesforce:
 • ERP sidebar — job, partner and customer details next to Salesforce records
 • Open in ERP — opens the job of the current Case in ERP
+• Take case — assigns the open Case to you in one click
 • Child case — creates a child case of the open Case from a short form (record type, job, subject) and posts a ready-to-edit message to the Case Manager
 • Quick text — your own buttons that insert prepared text into a Case
 • Partner rating — personal red / yellow / green marks for partners (right-click menu)
@@ -26,11 +27,15 @@ Salesforce:
 • Auto refresh — reloads the page on a timer, never while you are typing
 
 QC Center:
-• Accept All / Reject All in the Submit Verdict dialog
+• Part info bar — part number, the ballooned drawing and report template from ERP
+• Accept All / Follow up / Reject All in the Submit Verdict dialog
 • Text highlighter
 
-Every tool can be turned on or off in the popup. Settings can be exported and imported.
-The extension talks only to Xometry ERP and your Salesforce org using your existing logins; no data is sent anywhere else.
+Every tool can be turned on or off in the popup; the built-in guide (? in the popup) explains each one.
+Settings can be exported and imported.
+The extension talks to Xometry ERP and your Salesforce org using your existing logins. Usage statistics (which tools
+are on, how often they are used and your Salesforce name; no case or customer data) go to the developer and can be
+turned off in Settings.
 ```
 
 **Category:** Workflow & Planning (или Developer Tools)
@@ -54,12 +59,17 @@ Adds productivity tools for the Xometry VQC team to Salesforce and Xometry QC Ce
 - `declarativeNetRequestWithHostAccess`: `Sets the Origin and Referer headers to www.xometry.com on the extension's own requests to the Xometry ERP GraphQL endpoint, which rejects requests with an extension origin. The requests read job and order data and, only when the user turns on the "Shipping block toggle" tool and confirms each change, switch the job's Partner Shipping Block. One static rule, no other requests are changed.`
 - Host permissions (`api.xometry.com`, `www.xometry.com/api`, `www.xometry.com/graphql`): `The background service worker requests job, partner and customer data from Xometry ERP APIs with the user's own ERP session, to show it next to Salesforce records.`
 - Optional `cookies` + optional host `*.my.salesforce.com` (не запрашиваются при установке; кнопкой в popup — для Child case, Queue summary в режиме «from last Pending» и админских Case timeline / Staff stats): `Optional, requested only when the user grants it in the popup. Uses the user's own Salesforce session with the Salesforce API to load case history (owner and status changes) shown on Salesforce case lists, and — only when the user turns on the "Child case" tool, fills in its form and presses Create — to create a child case of the open case, post the user's message to its feed and assign it to the owner the user chose.`
+- `offscreen`: `Plays a short sound when the user's "New case alert" tool finds a new case in a Salesforce case list open in a background tab (a background tab cannot play sound by itself). Only the sound; nothing else runs in the offscreen document.`
+- `alarms`: `Wakes the extension every 1–5 minutes (the user's setting) to check the user's Salesforce case list for new cases, only while the user's "New case alert" tool is on and Salesforce API access is granted.`
+- Optional `notifications` (кнопкой в popup, для New case alert): `Optional, requested only when the user turns on "New case alert" and grants it. Shows a desktop notification with the case number and subject when a new case appears in the user's open Salesforce case list; clicking it opens the case.`
 - Content scripts (`*.lightning.force.com`, `*.xometry.com/qc-center-app`): `The tools run only on Salesforce Lightning and Xometry QC Center pages, where they add buttons, a sidebar and highlights.`
 
 **Remote code:** No, I am not using remote code.
 
 **Data usage** — отметить:
-- Personally identifiable information (имена/email клиентов из ERP отображаются на странице)
+- Personally identifiable information (имена/email клиентов из ERP отображаются на странице; имя пользователя
+  Salesforce уходит в статистику)
+- User activity (статистика: счётчики нажатий кнопок расширения, с версии 1.2.0)
 - Website content
 
 И все три подтверждения:

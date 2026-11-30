@@ -15,7 +15,7 @@
 //   Summary — по скрипту: у скольких активных включён, сколько пользовались, сколько действий; версии.
 
 const ACTIVE_DAYS = 14;
-const FIXED = ['name', 'id', 'first seen', 'last seen', 'version', 'paused', 'admin'];
+const FIXED = ['name', 'id', 'first seen', 'last seen', 'version', 'paused', 'admin', 'sf api'];
 const DAILY = ['date', 'id', 'name', 'script', 'action', 'count'];
 const KEY_RE = /^[a-z0-9-]{1,40}$/;
 
@@ -32,6 +32,7 @@ function doPost(e) {
       version: String(data.version || '').slice(0, 20),
       paused: !!data.paused,
       admin: !!data.admin,
+      sfApi: data.sfApi === undefined ? null : !!data.sfApi,   // до 1.2.1 не присылалось
       enabled: list(data.enabled),
       tracked: list(data.tracked),
       counts: cleanCounts(data.counts),
@@ -152,6 +153,7 @@ function saveUser(data, recent) {
       case 'version': return data.version;
       case 'paused': return data.paused ? 1 : '';
       case 'admin': return data.admin ? 1 : '';
+      case 'sf api': return data.sfApi === null ? '?' : (data.sfApi ? 1 : 0);
       default:
         if (data.enabled.indexOf(col) < 0) return '';
         return data.tracked.indexOf(col) >= 0 ? (uses[col] || 0) : 'on';
@@ -185,8 +187,9 @@ function rebuildSummary(recent) {
   const top = [
     [`Active users (last ${ACTIVE_DAYS} days)`, active.length, '', ''],
     ['Paused all', active.filter((r) => r[col('paused')] === 1).length, '', ''],
+    ['Salesforce API access: granted / not', active.filter((r) => r[col('sf api')] === 1).length,
+      active.filter((r) => r[col('sf api')] === 0).length, ''],
     ['Updated', new Date(), '', ''],
-    ['', '', '', ''],
     ['Script', 'On', `Used (${ACTIVE_DAYS} days)`, `Actions (${ACTIVE_DAYS} days)`],
   ];
   sh.getRange(1, 1, top.length, 4).setValues(top);

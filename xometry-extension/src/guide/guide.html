@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Xometry Tools Guide</title>
+    <link rel="stylesheet" href="guide.css" />
+  </head>
+  <!--
+    Гайд по расширению. Открывается из popup (кнопка ?, Settings → About) и окна «What's new».
+    id разделов скриптов = id скриптов в registry.js: popup открывает guide.html#<id>.
+    Скриншоты: <figure class="shot" data-shot="имя" data-todo="что снять"> — guide.js показывает img/<имя>.png,
+    а пока файла нет — рамку с подписью. Готовый скриншот: положить PNG в src/guide/img/ (замазать клиентов,
+    партнёров, номера заказов и email) и добавить имя в SHOTS в guide.js.
+    data-admin — раздел виден только в админском режиме.
+  -->
+  <body>
+    <header class="top">
+      <div class="brand"><img src="../../icons/icon32.png" alt="" width="20" height="20" /> Xometry Tools Guide</div>
+      <span id="version" class="muted"></span>
+    </header>
+
+    <div class="layout">
+      <nav id="toc" class="toc" aria-label="Contents"></nav>
+
+      <main id="content" class="content">
+        <section id="whats-new" class="whats-new" hidden>
+          <h2>What's new</h2>
+          <div id="whats-new-list"></div>
+        </section>
+
+        <!-- ================= Getting started ================= -->
+        <section id="getting-started">
+          <h2>Getting started</h2>
+          <p>Xometry Tools adds helpers to <b>Salesforce</b> and <b>QC Center</b>: ERP data next to cases, one-click
+            actions, your own quick text and highlights. Every tool can be turned on or off.</p>
+          <ol class="steps">
+            <li><b>Pin the icon.</b> Click the puzzle icon in the Chrome toolbar → pin <b>Xometry Tools</b>. A click on
+              the icon opens the popup with all tools.</li>
+            <li><b>Log in to ERP</b> in this browser
+              (<a href="https://www.xometry.com/erp" target="_blank" rel="noopener">www.xometry.com/erp</a>). ERP data
+              in Salesforce and QC Center comes through your own ERP login. The popup header shows
+              <b>ERP: connected</b> when it works.</li>
+            <li><b>Grant Salesforce API access</b> — needed by Take case and Child case. Press <b>Grant</b> in the
+              reminder on a Salesforce page or in the popup, then <b>Allow</b>. See
+              <a href="#sf-api-access">Salesforce API access</a>.</li>
+            <li><b>Reload open Salesforce and QC Center tabs</b> after installing or updating the extension.</li>
+          </ol>
+          <figure class="shot" data-shot="popup" data-todo="The popup: sites on the left, Salesforce tools on the right"></figure>
+        </section>
+
+        <!-- ================= Salesforce API access ================= -->
+        <section id="sf-api-access">
+          <h2>Salesforce API access</h2>
+          <p>Some tools do things in Salesforce for you: <b>Take case</b> changes the owner, <b>Child case</b> creates a
+            case and posts to its feed. They do it through the Salesforce API, and Chrome asks your permission once.</p>
+          <ul>
+            <li><b>Your own login.</b> The tools use the Salesforce session you are already logged in with. They can do
+              only what you can do in Salesforce yourself — no more.</li>
+            <li><b>Only on your click.</b> Nothing is changed in Salesforce until you press a tool's button (Take case,
+              Create). Reading tools (Queue summary from Pending) only read.</li>
+            <li><b>Nothing leaves Xometry.</b> Requests go from your browser straight to Xometry's Salesforce.</li>
+          </ul>
+          <p><b>How to grant:</b> press <b>Grant</b> in the reminder at the bottom right of a Salesforce page, in the
+            popup, or press Take case — a small window opens; press <b>Allow Salesforce access</b> and then
+            <b>Allow</b> in Chrome's question. That's it, once per browser.</p>
+          <p class="note">Chrome's question says the extension can "read and change your data on salesforce.com" — this
+            is Chrome's standard wording for any access to a site.</p>
+          <figure class="shot" data-shot="grant" data-todo="The Salesforce access window and Chrome's Allow question"></figure>
+        </section>
+
+        <!-- ================= Popup ================= -->
+        <section id="popup">
+          <h2>The popup</h2>
+          <ul>
+            <li><b>Left</b> — sites (General, Salesforce, QC Center), then Settings and your Partners / Customers lists.
+              A dot marks the site of the current tab.</li>
+            <li><b>Right</b> — tools of the site, grouped (Case list, Case page, Partners). The switch turns a tool on or
+              off; <b>›</b> opens its settings.</li>
+            <li><b>?</b> in the top right opens this guide on the part you are looking at.</li>
+            <li>After an update the icon shows <b>NEW</b> and the popup offers <b>What's new</b>.</li>
+          </ul>
+          <p class="note">Your settings sync with your Chrome profile, so they follow you to another computer where you
+            are signed in to Chrome. Partner rating is the exception: it stays on this computer.</p>
+        </section>
+
+        <!-- ================= Salesforce ================= -->
+        <section id="sf-queue" class="site">
+          <h2>Salesforce</h2>
+          <p class="muted">Case lists and Case pages on *.lightning.force.com.</p>
+
+          <h3 class="group">Case list</h3>
+
+          <article id="sf-erp-sidebar" data-script="sf-erp-sidebar">
+            <h3>ERP sidebar</h3>
+            <p>An ERP card next to each case in the queue: inspection type, part IDs and more. <b>More</b> on a card shows
+              the customer, contact and CM.</p>
+            <ul>
+              <li>Needs an ERP login in this browser, otherwise the cards stay empty.</li>
+              <li>ITAR cases are skipped unless <b>ITAR user</b> is on in <a href="#settings">Settings</a>.</li>
+              <li>Companies from your <a href="#watchlist">Partners / Customers</a> lists get a <b>▲!</b> sign; the note
+                shows on hover.</li>
+              <li>Data is cached for a while. <b>Refresh all</b> in the tool's settings reloads every card.</li>
+            </ul>
+            <figure class="shot" data-shot="erp-sidebar" data-todo="Case list with ERP cards next to cases"></figure>
+          </article>
+
+          <article id="sf-queue-summary" data-script="sf-queue-summary">
+            <h3>Queue summary <span class="chip">off by default</span></h3>
+            <p>A bar in the case list header: total cases, ITAR / non-ITAR, cases by status (New, Pending, Response
+              Received, Inspection In Progress, Management Review) and overdue cases.</p>
+            <ul>
+              <li>Set the overdue hours right on the bar. Overdue counts from the time the case appeared in the queue or
+                from its last Pending (the second needs Salesforce API access).</li>
+              <li>The checkbox colors the rows of overdue cases.</li>
+            </ul>
+            <figure class="shot" data-shot="queue-summary" data-todo="The Queue summary bar in the case list header"></figure>
+          </article>
+
+          <article id="sf-new-case-alert" data-script="sf-new-case-alert">
+            <h3>New case alert <span class="chip">off by default</span></h3>
+            <p>Tells you when a new case appears in an open case list, so you don't have to keep checking the queue.</p>
+            <ul>
+              <li><b>Windows notification</b> — the case number and subject; click it to open the case. Up to 3 new
+                cases come one by one, more — as one notification that opens the list.</li>
+              <li><b>Sound</b> — a short chime.</li>
+              <li><b>Tab title</b> — "(2) New cases — …" until you open the tab.</li>
+            </ul>
+            <p><b>Two ways to check:</b></p>
+            <ul>
+              <li><b>With <a href="#sf-api-access">Salesforce API access</a> (recommended)</b> — every 1–5 minutes the
+                whole list view is checked through the API: no reload, any sort order, any length, even with the tab
+                closed. Chrome must be running and you must be logged in to Salesforce. The list is the Case list view
+                you opened last — to watch another one, just open it.</li>
+              <li><b>Without it</b> — the open list is checked after each reload, so <b>Auto refresh</b> (General) must
+                be on. Keep the list open (a background tab is fine) and sorted by <b>Date/Time Opened</b>, newest
+                first: only the rows Salesforce has loaded are seen.</li>
+            </ul>
+            <ol class="steps">
+              <li>Turn on <b>New case alert</b>. In its settings press <b>Grant windows notifications</b> (sound and
+                the tab title work without it), then <b>Test</b>.</li>
+              <li>Open your queue once. The settings show what is watched: "Watching: VQC Queue · 34 cases · last check
+                10:42".</li>
+            </ol>
+            <p>By default only cases in <b>New</b> status count, and ITAR cases are skipped unless you are an ITAR user.
+              When a list is checked for the first time, its cases are only remembered — alerts start with the next new
+              case. Cases moved into the queue from elsewhere count as new too. If the Salesforce login expires, one
+              notification asks you to log in again.</p>
+            <p class="note">No notification? Check Windows <b>Do not disturb</b> / Focus, and that Chrome notifications
+              are allowed in Windows Settings → System → Notifications. Chrome's <b>Memory Saver</b> can put a background
+              tab to sleep — add <code>lightning.force.com</code> to its "Always keep these sites active" list
+              (chrome://settings/performance).</p>
+            <figure class="shot" data-shot="new-case-alert" data-todo="A Windows notification about a new case"></figure>
+          </article>
+
+          <article id="sf-case-timeline" data-script="sf-case-timeline" data-admin>
+            <h3>Case timeline <span class="chip">admin</span></h3>
+            <p>On ERP sidebar cards: when a colleague took the case, when it went to Pending and the time in between.
+              ⏳ — still in work. Needs Salesforce API access and the ERP sidebar.</p>
+          </article>
+
+          <article id="sf-staff-stats" data-script="sf-staff-stats" data-admin>
+            <h3>Staff stats <span class="chip">admin</span></h3>
+            <p>A table next to Queue summary, one row per employee: cases with an email sent, parts, average time per
+              part and emails sent. Periods: current shift, 7 days, this month.</p>
+          </article>
+
+          <h3 class="group">Case page</h3>
+
+          <article id="sf-take-case" data-script="sf-take-case">
+            <h3>Take case</h3>
+            <p>A green <b>Take case</b> button under <b>Change Case Owner</b> assigns the open case to you.</p>
+            <ul>
+              <li><b>Case in a queue</b> — assigned at once.</li>
+              <li><b>Owned by a colleague</b> — asks first: <b>Assign to me</b> or <b>Cancel</b>.</li>
+              <li><b>Already yours</b> — says so.</li>
+              <li>The case updates on the page without a reload. Turn on <b>Reload the page after taking</b> in the
+                tool's settings if you prefer a full reload.</li>
+            </ul>
+            <p><b>Pending cases.</b> Salesforce does not allow a new owner while a case is Pending. The tool can set a
+              temporary status (New), take the case and set Pending back. In the tool's settings choose:</p>
+            <ul>
+              <li><b>Ask each time</b> (default) — explains and asks before changing the status;</li>
+              <li><b>Do it at once</b> — no question;</li>
+              <li><b>Don't change the status</b> — only explains what to do.</li>
+            </ul>
+            <p>Solved and Closed cases are not touched unless <b>Also for Solved and Closed cases</b> is on. If the
+              status could not be set back, the tool says so in red — set it in Salesforce.</p>
+            <p class="needs">Needs Salesforce API access.</p>
+            <figure class="shot" data-shot="take-case" data-todo="Case page: Take case under Change Case Owner, with the Assign to me question"></figure>
+          </article>
+
+          <article id="sf-case-erp-button" data-script="sf-case-erp-button">
+            <h3>Open case job in ERP</h3>
+            <p>An <b>ERP</b> button on a Case with a job number opens the job in ERP in a new tab.</p>
+          </article>
+
+          <article id="sf-case-info-panel" data-script="sf-case-info-panel">
+            <h3>Case ERP panel</h3>
+            <p>A panel under the Case header with the job's customer, partner (with jobs completed), CM, internal notes
+              of the job and staff notes of the order. Click the notes to expand them. Names from your
+              <a href="#watchlist">Partners / Customers</a> lists get <b>▲!</b>.</p>
+            <p>The panel also holds the <a href="#sf-child-case">Child case</a> button and the
+              <a href="#sf-case-shipping-block">Shipping block</a> switch.</p>
+            <figure class="shot" data-shot="case-panel" data-todo="Case ERP panel under the Case header"></figure>
+          </article>
+
+          <article id="sf-child-case" data-script="sf-child-case">
+            <h3>Child case</h3>
+            <p><b>+ Child case</b> on the Case ERP panel opens a short form to the right and creates a child case of the
+              open case.</p>
+            <ol class="steps">
+              <li>Check the <b>record type</b> (Case Mgmt by default), <b>job</b> and <b>subject</b> — prefilled from
+                the case.</li>
+              <li><b>Owner</b> — the CM by default; type another name if needed.</li>
+              <li><b>People</b> to @mention — the CM by default; <b>+ Add person</b> adds more (up to 10). Each name is
+                checked in Salesforce; a hint shows who was found.</li>
+              <li>Edit the ready posts: <b>Post to the child case</b> (to the CM) and <b>Post to the parent case</b>.
+                Uncheck a post to skip it.</li>
+              <li>Press <b>Create</b>.</li>
+            </ol>
+            <p>Other fields get the defaults of the New Case form. The parent case keeps its owner. If a post or the
+              owner change fails, the case is kept and the tool says why.</p>
+            <p class="needs">Needs Salesforce API access — the form offers a one-click grant window.</p>
+            <figure class="shot" data-shot="child-case" data-todo="The Child case form next to the Case ERP panel"></figure>
+          </article>
+
+          <article id="sf-case-shipping-block" data-script="sf-case-shipping-block">
+            <h3>Shipping block toggle <span class="chip">off by default</span></h3>
+            <p>A switch on the Case ERP panel for the job's <b>Partner Shipping Block</b>. <b>On</b> — the partner cannot
+              ship to the customer; <b>Off</b> — can. It changes ERP, so every switch asks to confirm.</p>
+          </article>
+
+          <article id="sf-case-cc-check" data-script="sf-case-cc-check">
+            <h3>Additional VQC Email check</h3>
+            <p>When you press <b>Send</b> on a Case email and the case's <b>Additional VQC Email</b> (when it differs
+              from Web Email) is not among the recipients, the tool asks:</p>
+            <ul>
+              <li><b>Add to CC &amp; send</b>;</li>
+              <li><b>Send without it</b>;</li>
+              <li><b>Cancel</b>.</li>
+            </ul>
+            <p>If the address cannot be added automatically, it is copied: paste it into CC and press Send.</p>
+          </article>
+
+          <article id="sf-case-quick-text" data-script="sf-case-quick-text">
+            <h3>Case quick text</h3>
+            <p>Your own buttons on a Case. Each inserts its text where the cursor is.</p>
+            <ol class="steps">
+              <li>In the popup open <b>Case quick text</b> and add a button: label, text, colors and place.</li>
+              <li>On a Case click in a text field (an email, a post), then click the button.</li>
+            </ol>
+            <ul>
+              <li><b>Places:</b> Above email editor (default), Under Collapse! tabs, Under action buttons, Case header.</li>
+              <li>Drag <b>⠿</b> in the popup to reorder. <b>Arrange on page</b> lets you drag buttons to other places
+                right on the Case.</li>
+              <li>Long texts use most of the synced settings space — see Storage in <a href="#settings">Settings</a>.</li>
+            </ul>
+            <figure class="shot" data-shot="quick-text" data-todo="Quick text buttons above the email editor"></figure>
+          </article>
+
+          <h3 class="group">Partners</h3>
+
+          <article id="partner-rating" data-script="partner-rating">
+            <h3>Partner rating</h3>
+            <p>Your personal 🔴 🟡 🟢 rating of partners, highlighted on Salesforce pages.</p>
+            <ol class="steps">
+              <li>Right-click a contact name (or select a name and right-click) → <b>Partner rating</b> → a color, or
+                <b>Remove rating</b>.</li>
+              <li>The popup lists your ratings with filters and search; <b>Manage all</b> opens the full table.</li>
+            </ol>
+            <p class="note">Ratings are kept only in this browser and are not in the settings backup. Use
+              <b>Export…</b> now and then.</p>
+          </article>
+        </section>
+
+        <!-- ================= QC Center ================= -->
+        <section id="qcc" class="site">
+          <h2>QC Center</h2>
+          <p class="muted">Pages under *.xometry.com/qc-center-app.</p>
+
+          <article id="qcc-part-info" data-script="qcc-part-info">
+            <h3>Part info bar</h3>
+            <p>A bar in the dark page header of a part:</p>
+            <ul>
+              <li><b>Part</b> number and <b>⧉</b> to copy it;</li>
+              <li><b>Rev</b> — the part revision from ERP;</li>
+              <li>the Xometry documents for the partner from ERP — the <b>ballooned drawing</b> and the <b>report
+                template</b>: click the name to open it in a new tab, <b>⬇</b> to download;</li>
+              <li><b>vN/N</b> — several versions are in ERP; the bar shows the latest one, hover to see all;</li>
+              <li><b>⚠</b> — the document was uploaded after the partner's files: the partner may have used an older
+                version;</li>
+              <li><b>ERP ↗</b> opens the part in ERP.</li>
+            </ul>
+            <p>"No ballooned drawing" means ERP has no such Xometry document for this part. "Log in" means the ERP login
+              in this browser has expired.</p>
+            <figure class="shot" data-shot="part-info" data-todo="QC Center header with the Part info bar"></figure>
+          </article>
+
+          <article id="qcc-quick-verdict" data-script="qcc-quick-verdict">
+            <h3>Quick verdict</h3>
+            <p>Three buttons in the <b>Submit Verdict</b> dialog:</p>
+            <ul>
+              <li><b>Accept All</b> — fills status, reason and quantities for acceptance;</li>
+              <li><b>Follow up</b> — sets the status only and unchecks <b>Send message to partner</b>;</li>
+              <li><b>Reject All</b> — fills status, reason and quantities for rejection.</li>
+            </ul>
+            <p>The dialog also shows whether the Xometry CofC is stamped. Submit with ACCEPT and no stamp asks to
+              confirm. Always check the filled fields before Submit.</p>
+            <figure class="shot" data-shot="quick-verdict" data-todo="Submit Verdict dialog with Accept All / Follow up / Reject All"></figure>
+          </article>
+        </section>
+
+        <!-- ================= General ================= -->
+        <section id="general" class="site">
+          <h2>General</h2>
+          <p class="muted">Work on every supported site.</p>
+
+          <article id="text-highlighter" data-script="text-highlighter">
+            <h3>Text highlighter</h3>
+            <p>Highlights names and phrases with your own colors.</p>
+            <ul>
+              <li>A rule has a name, one or more texts (separate with commas), colors and where it works: everywhere,
+                Salesforce case lists only or an open Case only.</li>
+              <li>When rules overlap, the upper one wins — drag to reorder.</li>
+            </ul>
+          </article>
+
+          <article id="auto-refresh" data-script="auto-refresh">
+            <h3>Auto refresh <span class="chip">off by default</span></h3>
+            <p>Reloads the page on a timer (every 5 minutes by default).</p>
+            <ul>
+              <li>Waits while you are active: only clicks and key presses count, not mouse movement.</li>
+              <li>Never reloads while a field or an open email has text.</li>
+            </ul>
+          </article>
+        </section>
+
+        <!-- ================= Partners / Customers ================= -->
+        <section id="watchlist">
+          <h2>Partners and Customers lists</h2>
+          <p>Your own lists of companies with a note and a color (bottom of the popup menu).</p>
+          <ul>
+            <li>Matching ERP sidebar cards and the Case ERP panel get a <b>▲!</b> sign; the note shows on hover.</li>
+            <li>Partners are compared with the partner company; customers — with the company, contact name and email.</li>
+            <li>"Acme" also matches "ACME, Inc.".</li>
+          </ul>
+        </section>
+
+        <!-- ================= Settings ================= -->
+        <section id="settings">
+          <h2>Settings</h2>
+          <ul>
+            <li><b>Pause all scripts</b> — turns every tool off for a while; your switches are kept.</li>
+            <li><b>ITAR user</b> — the ERP sidebar also shows ITAR cases. Turn on only if you are authorized to work
+              with ITAR data.</li>
+            <li><b>Usage stats</b> — once an hour sends which tools are on, how often their buttons are used, the
+              extension version and your Salesforce name. No cases, parts, partners, customers or texts. Helps to see
+              which tools need a better explanation. Can be turned off.</li>
+            <li><b>ERP</b> — login status and the ERP cache (Clear cache if data looks stale).</li>
+            <li><b>Backup</b> — <b>Export…</b> saves all settings to a file; <b>Import…</b> loads yours or a colleague's.
+              A good way to share quick text buttons and highlight rules with the team.</li>
+            <li><b>Storage</b> — how much of the 100 KB synced space is used.</li>
+          </ul>
+        </section>
+
+        <!-- ================= FAQ ================= -->
+        <section id="faq">
+          <h2>Troubleshooting</h2>
+          <dl class="faq">
+            <dt>A button or panel does not appear</dt>
+            <dd>Check that the tool is on in the popup and that <b>Pause all</b> is off, then reload the tab. After an
+              update open tabs must always be reloaded.</dd>
+            <dt>ERP cards or the Part info bar are empty, "Not authorized"</dt>
+            <dd>Log in to ERP in this browser (<a href="https://www.xometry.com/erp" target="_blank" rel="noopener">www.xometry.com/erp</a>)
+              and reload the tab.</dd>
+            <dt>"No Salesforce API access"</dt>
+            <dd>See <a href="#sf-api-access">Salesforce API access</a>. If access is already granted, log in to
+              Salesforce again.</dd>
+            <dt>Take case: "You can not transfer a case in the PENDING… status"</dt>
+            <dd>See Pending cases in <a href="#sf-take-case">Take case</a>.</dd>
+            <dt>I moved to another computer</dt>
+            <dd>Sign in to Chrome with the same profile — settings follow. Partner rating does not: export it on the old
+              computer and import it on the new one.</dd>
+            <dt>Something else</dt>
+            <dd>Write to Artem Kolchyk with a screenshot and the extension version (bottom of the popup).</dd>
+          </dl>
+        </section>
+
+        <section id="changes">
+          <h2>All changes</h2>
+          <div id="changelog"></div>
+        </section>
+      </main>
+    </div>
+
+    <script src="../common/registry.js"></script>
+    <script src="../common/settings.js"></script>
+    <script src="../common/changelog.js"></script>
+    <script src="guide.js"></script>
+  </body>
+</html>

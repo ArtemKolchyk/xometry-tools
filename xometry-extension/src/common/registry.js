@@ -121,6 +121,22 @@
       permissionsLabel: 'Salesforce API access',
     },
     {
+      id: 'sf-new-case-alert',
+      site: 'sf-queue',
+      group: 'case-list',
+      name: 'New case alert',
+      description: 'Tells you when a new case appears in your case list: a Windows notification (click to open '
+        + 'the case), a sound and the tab title. With Salesforce API access it checks the whole list view every few '
+        + 'minutes, even with the tab closed; without it — the open list after each Auto refresh. Off by default.',
+      defaultEnabled: false,
+      editor: 'new-case',
+      // Те же значения по умолчанию — NCA_DEFAULTS в src/background/new-case-alert.js
+      options: { notify: true, sound: true, title: true, onlyNew: true, skipItar: true, intervalMin: 2 },
+      // Без разрешения нет только уведомлений Windows: звук и заголовок вкладки работают
+      permissions: { permissions: ['notifications'] },
+      permissionsLabel: 'Windows notifications',
+    },
+    {
       id: 'sf-case-timeline',
       site: 'sf-queue',
       group: 'case-list',
@@ -130,8 +146,10 @@
       admin: true,
       defaultEnabled: false,
       cachePrefix: 'sfhist1:',
-      // Опциональные разрешения: запрашиваются кнопкой в popup, у обычных пользователей их нет
+      // Опциональные разрешения: запрашиваются кнопкой в popup, у обычных пользователей их нет.
+      // permissionsRequired — без них скрипт не работает вовсе: о таких напоминают плашка в Salesforce и баннер popup
       permissions: { permissions: ['cookies'], origins: ['https://*.my.salesforce.com/*'] },
+      permissionsRequired: true,
       permissionsLabel: 'Salesforce API access',
     },
     {
@@ -156,6 +174,7 @@
       histCachePrefix: 'staffhist1:',   // caseId → первый цикл кейса (взят → Pending), только завершённые
       partsCachePrefix: 'staffparts1:',   // jobId → число деталей (line items)
       permissions: { permissions: ['cookies'], origins: ['https://*.my.salesforce.com/*'] },
+      permissionsRequired: true,
       permissionsLabel: 'Salesforce API access',
     },
     {
@@ -178,6 +197,7 @@
       // reloadAfter — полная перезагрузка страницы после назначения (читает только content script)
       options: { lockedMode: 'ask', tempStatus: 'New', closedToo: false, reloadAfter: false },
       permissions: { permissions: ['cookies'], origins: ['https://*.my.salesforce.com/*'] },
+      permissionsRequired: true,
       permissionsLabel: 'Salesforce API access',
     },
     {
@@ -207,6 +227,7 @@
         + 'the New Case form. Works together with the Case ERP panel.',
       defaultRecordType: 'Case Mgmt',
       permissions: { permissions: ['cookies'], origins: ['https://*.my.salesforce.com/*'] },
+      permissionsRequired: true,
       permissionsLabel: 'Salesforce API access',
     },
     {

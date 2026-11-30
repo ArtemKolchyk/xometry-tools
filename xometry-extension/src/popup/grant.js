@@ -1,4 +1,4 @@
-// Окно выдачи доступа к Salesforce API (открывает background по кнопке в форме Child case).
+// Окно выдачи доступа к Salesforce API (открывает background: форма Child case, Take case, плашка в Salesforce).
 // chrome.permissions.request работает только по клику на странице расширения — поэтому отдельное окно.
 'use strict';
 
@@ -20,7 +20,7 @@ btn.addEventListener('click', () => {
     .then((ok) => {
       if (ok) { done(); return; }
       status.className = 'bad';
-      status.textContent = 'Not granted. Child case cannot create cases without it.';
+      status.textContent = 'Not granted. Take case, Child case and the other tools that need it will not work.';
     })
     .catch((e) => { status.className = 'bad'; status.textContent = e.message; });
 });
