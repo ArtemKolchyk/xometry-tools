@@ -1,4 +1,6 @@
 // Child case: кнопка «Child case» и форма на плашке Case ERP panel (salesforce-case-info-panel.js).
+// Что стоит в форме при открытии (тексты-шаблоны, галочки, тип записи, владелец, постоянные люди, видимость
+// постов) — настройки скрипта (popup → Child case, src/popup/child-case-editor.js). Ниже — значения по умолчанию.
 // Форма: Record Type (по умолчанию Case Mgmt), Job (номер джобы, подставляется из кейса), Subject,
 // и пост в новый child case (Chatter, видимость Xometry Only) — почти готовый текст по шаблону:
 //   Hi @CM,
@@ -62,11 +64,12 @@
         <input type="checkbox" data-f="owner-on" checked style="margin:0;cursor:pointer">Owner</label>
       <input data-f="owner" maxlength="80" spellcheck="false" placeholder="Name of the new owner" style="${INPUT}">
       <span data-f="ownerhint" style="grid-column:3/-1;min-width:0;font-size:11px;line-height:13px;white-space:normal"></span>
+      <div data-f="owner-quick" style="grid-column:2/-1;display:flex;flex-wrap:wrap;gap:4px;margin-top:-1px"></div>
     </div>
     <div style="margin-top:8px;padding-top:6px;border-top:1px dashed #e5e5e5">
       <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
         <input type="checkbox" data-f="post-on" checked style="margin:0;cursor:pointer">
-        <b>Post to the child case</b><span style="${MUTED}">· Xometry Only</span>
+        <b>Post to the child case</b><span data-vis style="${MUTED}">· Xometry Only</span>
       </label>
       <div data-f="post-box" style="margin-top:5px">
         <div data-f="people" style="display:grid;grid-template-columns:auto 170px minmax(0,1fr) 16px;gap:5px 8px;align-items:center"></div>
@@ -77,7 +80,7 @@
       </div>
       <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-top:6px">
         <input type="checkbox" data-f="parent-on" checked style="margin:0;cursor:pointer">
-        <b>Post to the parent case</b><span style="${MUTED}">· Xometry Only</span>
+        <b>Post to the parent case</b><span data-vis style="${MUTED}">· Xometry Only</span>
       </label>
       <input data-f="parent-post" maxlength="1000" spellcheck="true" style="${INPUT};width:100%;margin-top:5px">
     </div>
@@ -93,6 +96,7 @@
   const ownerOn = $('owner-on');
   const ownerInput = $('owner');
   const ownerHint = $('ownerhint');
+  const ownerQuick = $('owner-quick');
   const postOn = $('post-on');
   const postBox = $('post-box');
   const peopleBox = $('people');
@@ -108,25 +112,94 @@
     statusEl.innerHTML = html;
   }
 
+  // ---------------- Настройки (popup → Child case) ----------------
+  // opts — шаблоны и что выбрано при открытии формы; last — последний выбор (если включено remember)
+  const LAST_KEY = 'xt:childCaseLast';
+  let opts = { ...(script.options || {}) };
+  let last = null;
+  XT.options.watch(SCRIPT_ID, (o) => { opts = o; });
+  chrome.storage.local.get(LAST_KEY).then((items) => { last = items[LAST_KEY] || null; }).catch(() => {});
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[LAST_KEY]) last = changes[LAST_KEY].newValue || null;
+  });
+  const remembered = () => (opts.remember && last) || null;
+  const visibility = () => (opts.visibility === 'AllUsers' ? 'AllUsers' : 'InternalUsers');
+
+  function wantedRecordType() {
+    const r = remembered();
+    return String((r && r.recordType) || opts.recordType || script.defaultRecordType || '');
+  }
+
   function fillRecordTypes() {
     if (!meta) {
-      rtSelect.innerHTML = `<option>${escapeHtml(script.defaultRecordType)}</option>`;
+      rtSelect.innerHTML = `<option>${escapeHtml(wantedRecordType())}</option>`;
       rtSelect.disabled = true;
       return;
     }
-    const wanted = (script.defaultRecordType || '').toLowerCase();
+    let wanted = wantedRecordType().toLowerCase();
+    // Такого типа у пользователя нет — тип из настроек по умолчанию, потом Case Mgmt
+    if (!meta.recordTypes.some((r) => r.name.toLowerCase() === wanted)) {
+      wanted = String(opts.recordType || script.defaultRecordType || '').toLowerCase();
+    }
     rtSelect.innerHTML = meta.recordTypes.map((r) =>
       `<option value="${escapeHtml(r.id)}"${r.name.toLowerCase() === wanted ? ' selected' : ''}>${escapeHtml(r.name)}</option>`).join('');
     rtSelect.disabled = saving;
   }
 
-  // Subject предзаполнен номером джобы. Пока его не правили, он следует за полем Job.
-  let autoSubject = '';
-  const subjectFor = (jobId) => (jobId ? `${jobId} ` : '');
-  function prefillSubject(jobId) {
-    autoSubject = subjectFor(jobId);
-    subjectInput.value = autoSubject;
+  // ---------------- Шаблоны текстов ----------------
+  // Подстановки: {job} — номер джобы, {parent} — номер родительского кейса, {cm} — CM, {mentions} — все люди из
+  // списка, {cursor} — куда встанет курсор. Пустые {cm} / {mentions} убираются вместе с пробелом перед ними
+  // («Hi {mentions},» без людей → «Hi,»). v: { job, parent, cm, names }; at — с «@» (посты) или без (Subject).
+  // {owner} — кому уходит кейс: «CM @Имя», если владелец — CM (или галочка Owner снята), иначе имя очереди / человека
+  const PLACEHOLDER_RE = /\{(job|parent|cm|owner|mentions)\}/;
+  function render(template, v, at = true) {
+    const who = (n) => (at ? `@${n}` : n);
+    const owner = at ? v.owner : String(v.owner || '').replace(/@/g, '');
+    const subst = (s) => s
+      .replace(/([ \t]*)\{mentions\}/g, (m, sp) => (v.names.length ? sp + v.names.map(who).join(', ') : ''))
+      .replace(/([ \t]*)\{cm\}/g, (m, sp) => (v.cm ? sp + who(v.cm) : ''))
+      .replace(/([ \t]*)\{owner\}/g, (m, sp) => (owner ? sp + owner : ''))
+      .replace(/\{parent\}/g, v.parent || '[parent case]')
+      .replace(/\{job\}/g, v.job || '');
+    const t = String(template || '');
+    const i = t.indexOf('{cursor}');
+    if (i < 0) return { text: subst(t), cursor: -1 };
+    const before = subst(t.slice(0, i));
+    return { text: before + subst(t.slice(i + 8)).replace(/\{cursor\}/g, ''), cursor: before.length };
   }
+
+  // Поле, заполненное по шаблону. Пока его не правили — перерисовывается целиком при каждом изменении
+  // (люди, CM, номер кейса, джоба). Правили — меняются только строки шаблона с подстановками, если они остались
+  // в тексте как были (приветствие с людьми, заглушка [parent case] → номер).
+  function autoField(input, getTemplate, { at = true, clean = (s) => s } = {}) {
+    const f = { auto: null, vals: null, cursor: -1 };
+    const make = (t, v) => { const r = render(t, v, at); return { text: clean(r.text), cursor: r.cursor }; };
+    f.reset = () => { f.auto = null; f.vals = null; f.cursor = -1; input.value = ''; };
+    f.untouched = () => f.auto !== null && input.value === f.auto;
+    f.update = (v) => {
+      const r = make(getTemplate(), v);
+      if (f.auto === null || input.value === f.auto) {
+        if (input.value !== r.text) input.value = r.text;
+      } else if (f.vals) {
+        let text = input.value;
+        String(getTemplate() || '').split('\n').filter((line) => PLACEHOLDER_RE.test(line)).forEach((line) => {
+          const from = render(line, f.vals, at).text;
+          const to = render(line, v, at).text;
+          if (from !== to && from.trim() && text.includes(from)) text = text.replace(from, to);
+        });
+        if (text !== input.value) input.value = text;
+      }
+      f.auto = r.text;
+      f.cursor = r.cursor;
+      f.vals = { ...v, names: [...v.names] };
+    };
+    return f;
+  }
+
+  // Subject: по умолчанию «{job} » — номер джобы и пробел, курсор в конце
+  const subjectField = autoField(subjectInput, () => opts.subject, {
+    at: false, clean: (s) => (s.trim() ? s.replace(/^\s+/, '') : ''),
+  });
 
   // ---------------- Кого упомянуть ----------------
   // Первая строка — CM (из плашки, без ×), «+ Add person» добавляет ещё строку (с ×).
@@ -164,46 +237,34 @@
   const foundAs = (typed, u) => (u.fullName && u.fullName.toLowerCase() !== typed.toLowerCase() ? `: ${u.fullName}` : '')
     + (u.kind === 'group' ? ' (Chatter group)' : '');
 
-  // ---------------- Пост ----------------
-  // Шаблон: вторая строка — для информации CM (туда ставится курсор)
-  const greeting = (names) => (names.length ? `Hi ${names.map((n) => `@${n}`).join(', ')},` : 'Hi,');
-  const postTemplate = (names) => `${greeting(names)}\n\n\nPlease reply in the parent case ${parentNumber || '[parent case]'} `
-    + 'when I can continue VQC.\nThanks';
+  // ---------------- Посты ----------------
+  // Тексты — по шаблонам из настроек. По умолчанию в child case:
+  //   Hi {mentions},  /  {cursor} (строка для информации CM)  /  Please reply in the parent case {parent} …  /  Thanks
+  // в родительский: «Sent child case to CM {cm}». @Имя из списка людей в тексте становится упоминанием.
+  const postField = autoField(postInput, () => opts.post);
+  const parentField = autoField(parentInput, () => opts.parentPost, { clean: (s) => s.trim() });
 
-  // Пост в родительский кейс — одна строка, упоминает только CM (других можно вписать: @Имя из списка — тоже упоминание)
-  const parentTemplate = (cm) => `Sent child case to CM${cm ? ` @${cm}` : ''}`;
-
-  // Пока текст не правили, он следует за списком людей и номером кейса.
-  // Правили — меняем только приветствие (первая строка) и @старый CM в родительском посте.
-  let autoPost = '';
-  let autoParent = '';
-  let lastNames = [];
-  let lastCm = '';
+  function ownerText() {
+    const cm = cleanName(cmInput.value);
+    const owner = ownerName();
+    if (!owner || owner.toLowerCase() === cm.toLowerCase()) return cm ? `CM @${cm}` : 'CM';
+    return owner;
+  }
+  const textValues = () => ({
+    job: jobInput.value.trim().toUpperCase(), parent: parentNumber, cm: cleanName(cmInput.value), names: allNames(),
+    owner: ownerText(),
+  });
   function refreshPost() {
-    const names = allNames();
-    const cm = cmInput.value.trim();
-    if (postInput.value === autoPost) {
-      autoPost = postTemplate(names);
-      postInput.value = autoPost;
-    } else if (names.join('|') !== lastNames.join('|')) {
-      const from = greeting(lastNames);
-      if (postInput.value.startsWith(from)) postInput.value = greeting(names) + postInput.value.slice(from.length);
-    }
-    if (parentInput.value === autoParent) {
-      autoParent = parentTemplate(cm);
-      parentInput.value = autoParent;
-    } else if (cm !== lastCm && lastCm && parentInput.value.includes(`@${lastCm}`)) {
-      parentInput.value = parentInput.value.replace(`@${lastCm}`, cm ? `@${cm}` : '').trim();
-    }
-    lastNames = names;
-    lastCm = cm;
+    const v = textValues();
+    subjectField.update(v);
+    postField.update(v);
+    parentField.update(v);
   }
 
-  // Курсор — в строку для информации CM, если текст ещё шаблонный
+  // Курсор — на место {cursor}, если текст ещё шаблонный
   postInput.addEventListener('focus', () => setTimeout(() => {
-    if (postInput.value !== autoPost) return;
-    const pos = postInput.value.indexOf('\n') + 1;
-    postInput.setSelectionRange(pos, pos);
+    if (!postField.untouched() || postField.cursor < 0) return;
+    postInput.setSelectionRange(postField.cursor, postField.cursor);
   }, 0));
 
   // CM — из плашки (ERP: caseManagerName); пока поле не правили, следует за плашкой.
@@ -220,9 +281,11 @@
   }
 
   // ---------------- Новый владелец ----------------
-  // По умолчанию — CM; пока поле не правили, следует за CM. Пусто — кейс остаётся у создателя.
-  // ownerCheck — результат проверки имени: { name, found, many } | null (ещё не проверяли)
+  // Из настроек: CM (пока поле не правили, следует за CM), «остаётся у меня» (галочка снята; поставят — CM)
+  // или постоянное имя — человек или очередь. Пусто — кейс остаётся у создателя.
+  // ownerCheck — результат проверки имени: { name, found, many, kind } | null (ещё не проверяли)
   let autoOwner = '';
+  let ownerFollowsCm = true;
   let ownerCheck = null;
   const ownerName = () => (ownerOn.checked ? cleanName(ownerInput.value) : '');
 
@@ -231,21 +294,64 @@
     ownerHint.textContent = text;
   }
 
+  // Кнопки быстрого выбора под полем Owner: «CM: Имя» и владельцы из настроек (по умолчанию PSM - Tier1).
+  // Выбранный — подсвечен. Клик ставит галочку Owner и имя в поле.
+  const CHIP = 'display:inline-block;padding:1px 8px;border-radius:10px;cursor:pointer;user-select:none;'
+    + 'font-size:11px;line-height:16px;white-space:nowrap;border:1px solid ';
+  function quickOwners() {
+    const cm = cleanName(cmInput.value);
+    const list = cm ? [{ name: cm, label: `CM: ${cm}`, cm: true }] : [];
+    (Array.isArray(opts.quickOwners) ? opts.quickOwners : []).map(cleanName).filter(Boolean).forEach((name) => {
+      if (!list.some((x) => x.name.toLowerCase() === name.toLowerCase())) list.push({ name, label: name });
+    });
+    return list;
+  }
+  function renderQuick() {
+    const list = quickOwners();
+    const current = ownerOn.checked ? cleanName(ownerInput.value).toLowerCase() : '';
+    // Одна кнопка, и она уже выбрана, — показывать нечего
+    const show = list.length > 1 || (list.length === 1 && list[0].name.toLowerCase() !== current);
+    ownerQuick.style.display = show ? 'flex' : 'none';
+    if (!show) { ownerQuick.innerHTML = ''; return; }
+    ownerQuick.innerHTML = `<span style="${MUTED};font-size:11px;line-height:18px">Send to:</span>`
+      + list.map((x, i) => {
+        const on = x.name.toLowerCase() === current;
+        return `<span role="button" data-quick="${i}" title="Owner: ${escapeHtml(x.name)}" style="${CHIP}`
+          + `${on ? '#0176d3;background:#0176d3;color:#fff' : '#c9c9c9;background:#fff;color:#0176d3'}">`
+          + `${on ? '✓ ' : ''}${escapeHtml(x.label)}</span>`;
+      }).join('');
+  }
+  ownerQuick.addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-quick]');
+    const x = chip && quickOwners()[Number(chip.dataset.quick)];
+    if (!x || saving) return;
+    ownerOn.checked = true;
+    ownerInput.value = x.name;
+    // CM — поле снова следует за CM; другой владелец — остаётся, пока не сменят
+    ownerFollowsCm = !!x.cm;
+    autoOwner = x.cm ? x.name : autoOwner;
+    onOwnerChange();
+    unlock();
+  });
+
   function showOwnerHint() {
+    renderQuick();
     const name = cleanName(ownerInput.value);
     if (!ownerOn.checked) { setOwnerHint('The case stays with you'); return; }
     if (!name) { setOwnerHint('Empty: the case stays with you'); return; }
     if (!ownerCheck || ownerCheck.name !== name) { setOwnerHint(meta ? 'Checking…' : ''); return; }
-    if (ownerCheck.found && ownerCheck.kind === 'group') {
-      setOwnerHint('⚠ A Chatter group cannot own a case: write a person or untick', '#8e030f');
+    if (ownerCheck.kind === 'group') {
+      setOwnerHint('⚠ A Chatter group cannot own a case: write a person or a queue, or untick', '#8e030f');
+    } else if (ownerCheck.found && ownerCheck.kind === 'queue') {
+      setOwnerHint(`✓ Will go to the queue ${ownerCheck.fullName || name}`, '#2e844a');
     } else if (ownerCheck.found) setOwnerHint(`✓ Will be the owner${foundAs(name, ownerCheck)}`, '#2e844a');
-    else setOwnerHint(ownerCheck.many ? '⚠ Several users with this name: write the full name or untick'
+    else setOwnerHint(ownerCheck.many ? '⚠ Several users or queues with this name: write the full name or untick'
       : '⚠ Not found in Salesforce: fix the name or untick', '#8e030f');
   }
 
   function refreshOwner() {
     const cm = cmInput.value.trim();
-    if (ownerInput.value === autoOwner) ownerInput.value = cm;
+    if (ownerFollowsCm && ownerInput.value === autoOwner) ownerInput.value = cm;
     autoOwner = cm;
     showOwnerHint();
   }
@@ -255,24 +361,18 @@
     clearTimeout(peopleTimer);
     if (!meta || !openCaseId) return;
     const owner = ownerName();
-    const names = [...new Set([...allNames(), owner].filter(Boolean))];
+    const names = allNames();
     const token = ++infoToken;
     people.forEach((p) => setHint(p, p.input.value.trim() ? 'Checking…'
-      : p === cmPerson ? 'No CM: the post will start with "Hi,"' : ''));
+      : p === cmPerson ? 'No CM' : ''));
     showOwnerHint();
-    XT.sendToBackground({ type: 'SF_CHILD_CASE_INFO', parentId: openCaseId, names })
+    XT.sendToBackground({ type: 'SF_CHILD_CASE_INFO', parentId: openCaseId, names, owner })
       .then((r) => {
         if (token !== infoToken) return;
         if (r.parentNumber && r.parentNumber !== parentNumber) {
-          // Номер кейса пришёл: шаблон с ним (если текст не правили) или замена заглушки в тексте
-          const untouched = postInput.value === autoPost;
+          // Номер кейса пришёл: тексты по шаблону с ним (правленые — заглушка [parent case] → номер)
           parentNumber = r.parentNumber;
-          if (untouched) {
-            autoPost = postTemplate(allNames());
-            postInput.value = autoPost;
-          } else {
-            postInput.value = postInput.value.replace('[parent case]', parentNumber);
-          }
+          refreshPost();
         }
         people.forEach((p) => {
           const typed = cleanName(p.input.value);
@@ -282,7 +382,7 @@
           else setHint(p, u.many ? '⚠ Several users with this name: no @mention'
             : '⚠ Not found in Salesforce: no @mention', '#a96404');
         });
-        if (owner && r.users[owner]) ownerCheck = { name: owner, ...r.users[owner] };
+        if (owner && r.owner && r.owner.name === owner) ownerCheck = { ...r.owner };
         showOwnerHint();
       })
       .catch((err) => {
@@ -294,8 +394,8 @@
 
   // Имена правят: текст постов и владелец — сразу, проверка в Salesforce — когда перестали печатать
   function onPeopleChange() {
-    refreshPost();
     refreshOwner();
+    refreshPost();
     clearTimeout(peopleTimer);
     people.forEach((p) => setHint(p, ''));
     peopleTimer = setTimeout(loadInfo, 600);
@@ -304,6 +404,7 @@
   function onOwnerChange() {
     ownerInput.disabled = saving || !ownerOn.checked;
     showOwnerHint();
+    refreshPost();   // {owner} в тексте поста
     clearTimeout(peopleTimer);
     peopleTimer = setTimeout(loadInfo, 600);
   }
@@ -311,8 +412,8 @@
   function setCm(cm) {
     autoCm = cleanCm(cm);
     cmInput.value = autoCm;
-    refreshPost();
     refreshOwner();
+    refreshPost();
     loadInfo();
   }
 
@@ -334,6 +435,7 @@
       .forEach((el) => { el.disabled = saving; });
     ownerInput.disabled = saving || !ownerOn.checked;
     addPersonBtn.style.pointerEvents = saving ? 'none' : '';
+    ownerQuick.style.pointerEvents = saving ? 'none' : '';
     rtSelect.disabled = !meta || saving;
   }
 
@@ -403,9 +505,17 @@
           mentions: allNames(),
           post: postOn.checked ? { text: postText } : null,
           parentPost: parentOn.checked ? { text: parentText } : null,
+          visibility: visibility(),
         },
       });
       justCreated = true;
+      // Запомнить выбор для следующей формы (Settings: Remember my last choice)
+      if (opts.remember) {
+        const rt = rtSelect.options[rtSelect.selectedIndex];
+        chrome.storage.local.set({ [LAST_KEY]: {
+          recordType: rt ? rt.textContent : '', postOn: postOn.checked, parentOn: parentOn.checked, ownerOn: ownerOn.checked,
+        } }).catch(() => {});
+      }
       let html = `✓ Created <a href="/lightning/r/Case/${escapeHtml(c.id)}/view" style="color:#0176d3;font-weight:700">`
         + `${escapeHtml(c.caseNumber || c.id)}</a> · ${escapeHtml(c.recordType)}`
         + `${c.owner ? ` · Owner: <b>${escapeHtml(c.owner)}</b>` : ''}`;
@@ -452,9 +562,7 @@
   }
 
   createBtn.addEventListener('click', create);
-  jobInput.addEventListener('input', () => {
-    if (subjectInput.value === autoSubject) prefillSubject(jobInput.value.trim().toUpperCase());
-  });
+  jobInput.addEventListener('input', refreshPost);
   postOn.addEventListener('change', syncPostBox);
   parentOn.addEventListener('change', syncPostBox);
   // Имена правят руками (строки добавляются — слушаем весь список)
@@ -528,35 +636,44 @@
       justCreated = false;
       parentNumber = '';
       jobInput.value = jobId || '';
-      prefillSubject(jobId || '');
-      postOn.checked = true;
-      parentOn.checked = true;
+      // Галочки — из настроек (или последний выбор, если включено Remember)
+      const r = remembered();
+      const pick = (key) => (r && typeof r[key] === 'boolean' ? r[key] : opts[key] !== false);
+      postOn.checked = pick('postOn');
+      parentOn.checked = pick('parentOn');
       syncPostBox();
-      // Новые шаблоны постов: сбрасываем «нетронутость», иначе остался бы текст прошлого кейса
-      autoPost = '';
-      postInput.value = '';
-      autoParent = '';
-      parentInput.value = '';
-      lastCm = '';
-      lastNames = [];
-      // Новый кейс — снова только CM: добавленные люди прошлого кейса убираем
+      form.querySelectorAll('[data-vis]').forEach((n) => {
+        n.textContent = visibility() === 'AllUsers' ? '· All Users' : '· Xometry Only';
+      });
+      // Новые тексты по шаблонам: сбрасываем «нетронутость», иначе остался бы текст прошлого кейса
+      subjectField.reset();
+      postField.reset();
+      parentField.reset();
+      // Новый кейс — снова только CM и постоянные люди из настроек: добавленные в прошлый раз убираем
       people.slice(1).forEach((p) => { p.row.remove(); });
       people.length = 1;
       addPersonBtn.style.display = '';
-      // Владелец: снова по умолчанию — CM (setCm подставит)
-      ownerOn.checked = true;
-      ownerInput.value = '';
+      (Array.isArray(opts.mentions) ? opts.mentions : []).map(cleanName).filter(Boolean)
+        .slice(0, MAX_PEOPLE - 1).forEach((name) => addPerson(name));
+      // Владелец — по настройке: CM / остаётся у меня / постоянное имя (человек или очередь)
+      const fixedOwner = opts.ownerMode === 'name' ? cleanName(opts.ownerName) : '';
+      ownerFollowsCm = !fixedOwner;
+      ownerOn.checked = r && typeof r.ownerOn === 'boolean' ? r.ownerOn : opts.ownerMode !== 'me';
+      ownerInput.value = fixedOwner;
       autoOwner = '';
       ownerCheck = null;
       setCm(cm);
+      ownerInput.disabled = !ownerOn.checked;
       setStatus('');
       fillRecordTypes();
       updateControls();
       loadMeta();
-      // Курсор — в конец темы, после номера джобы
+      // Курсор — на место {cursor} в теме, иначе в конец (после номера джобы)
       setTimeout(() => {
         subjectInput.focus();
-        subjectInput.setSelectionRange(subjectInput.value.length, subjectInput.value.length);
+        const end = subjectInput.value.length;
+        const pos = subjectField.untouched() && subjectField.cursor >= 0 ? Math.min(subjectField.cursor, end) : end;
+        subjectInput.setSelectionRange(pos, pos);
       }, 0);
     },
 

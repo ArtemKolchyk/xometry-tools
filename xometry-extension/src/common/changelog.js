@@ -6,6 +6,13 @@
   const XT = (globalThis.XT = globalThis.XT || {});
 
   XT.changelog = [
+    ['1.2.2', [
+      ['Child case: send the case to the CM or to the PSM - Tier1 queue in one click (Send to: under Owner).',
+        'sf-child-case'],
+      ['Child case settings: record type, owner (the CM, you, or a person or queue), quick owners, people to always '
+        + '@mention, which posts are ticked, post visibility and your own texts.', 'sf-child-case'],
+      ['📖 Guide button at the top of the popup.', 'popup'],
+    ]],
     ['1.2.1', [
       ['User guide: ? in the popup opens the part about what you are looking at.', 'popup'],
       ['Salesforce API access in one click: a reminder on Salesforce pages and in the popup; Take case opens the '

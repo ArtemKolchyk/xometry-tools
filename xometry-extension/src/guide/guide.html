@@ -77,7 +77,7 @@
               A dot marks the site of the current tab.</li>
             <li><b>Right</b> — tools of the site, grouped (Case list, Case page, Partners). The switch turns a tool on or
               off; <b>›</b> opens its settings.</li>
-            <li><b>?</b> in the top right opens this guide on the part you are looking at.</li>
+            <li><b>📖 Guide</b> at the top opens this guide on the part you are looking at.</li>
             <li>After an update the icon shows <b>NEW</b> and the popup offers <b>What's new</b>.</li>
           </ul>
           <p class="note">Your settings sync with your Chrome profile, so they follow you to another computer where you
@@ -207,20 +207,109 @@
 
           <article id="sf-child-case" data-script="sf-child-case">
             <h3>Child case</h3>
-            <p><b>+ Child case</b> on the Case ERP panel opens a short form to the right and creates a child case of the
-              open case.</p>
+            <p>Creates a child case of the case you have open — for example, to ask the Case Manager a question — in
+              one short form instead of the full New Case window. The tool also writes the posts for you: a message to
+              the CM in the new case and a note in the current one.</p>
+
+            <h4>Create a child case</h4>
             <ol class="steps">
-              <li>Check the <b>record type</b> (Case Mgmt by default), <b>job</b> and <b>subject</b> — prefilled from
-                the case.</li>
-              <li><b>Owner</b> — the CM by default; type another name if needed.</li>
-              <li><b>People</b> to @mention — the CM by default; <b>+ Add person</b> adds more (up to 10). Each name is
-                checked in Salesforce; a hint shows who was found.</li>
-              <li>Edit the ready posts: <b>Post to the child case</b> (to the CM) and <b>Post to the parent case</b>.
-                Uncheck a post to skip it.</li>
-              <li>Press <b>Create</b>.</li>
+              <li>Open a case and press <b>🐻 Child case</b> on the right of the Case ERP panel. The form opens next to
+                it.</li>
+              <li>Check the top of the form — most of it is already filled in:
+                <ul>
+                  <li><b>Record type</b> — Case Mgmt unless you chose another one in the settings.</li>
+                  <li><b>Job</b> — the job of the open case.</li>
+                  <li><b>Subject</b> — starts with the job number; the cursor is already there, just type the rest.</li>
+                </ul>
+              </li>
+              <li><b>Owner</b> — who gets the new case. By default the CM of the job. To send it to a queue instead,
+                click <b>PSM - Tier1</b> under the field (<b>Send to:</b>); <b>CM: name</b> switches back. You can
+                also type any person or queue, or untick <b>Owner</b> to keep the case yourself. The post to the parent
+                case follows your choice: "Sent child case to CM @name" or "Sent child case to PSM - Tier1".</li>
+              <li><b>CM</b> and <b>+ Add person</b> — who is @mentioned in the posts (up to 10 people). The CM comes from
+                ERP.</li>
+              <li>Read the post to the child case. It is ready, only the line for your question is empty — click into
+                the text and the cursor jumps right there. The post to the parent case is one short line.</li>
+              <li>Press <b>Create</b> (or Enter in any one-line field). <b>Esc</b> or <b>Cancel</b> closes the form.</li>
             </ol>
-            <p>Other fields get the defaults of the New Case form. The parent case keeps its owner. If a post or the
-              owner change fails, the case is kept and the tool says why.</p>
+            <p>When the case is created, the form shows its number as a link, the owner, and whether each post went
+              out.</p>
+
+            <h4>What the hints next to the names mean</h4>
+            <p>Every name is checked in Salesforce while you type — the same way "@" works in Chatter, so a full name,
+              alias or login is fine.</p>
+            <ul>
+              <li><b style="color:var(--ok)">✓ Will be @mentioned</b> / <b style="color:var(--ok)">✓ Will be the
+                owner</b> / <b style="color:var(--ok)">✓ Will go to the queue</b> — found, all good.</li>
+              <li><b style="color:var(--warn)">⚠ Several users with this name</b> — write the full name.</li>
+              <li><b style="color:var(--warn)">⚠ Not found in Salesforce</b> — check the spelling. For a person to
+                @mention, the post still goes out, the name is just plain text. For the owner, the case is not created
+                until the name is fixed or <b>Owner</b> is unticked.</li>
+              <li><b style="color:var(--warn)">⚠ A Chatter group cannot own a case</b> — a group can be @mentioned, but
+                the owner must be a person or a queue.</li>
+            </ul>
+
+            <h4>Your defaults</h4>
+            <p>If you always change the same things in the form, set them once: popup → <b>Salesforce</b> → <b>Child
+              case</b> → ⚙. Changes are saved at once and apply the next time you open the form. Anything can still be
+              changed in the form itself.</p>
+            <table class="opts settings">
+              <tr><th>Setting</th><th>What it does</th><th>Default</th></tr>
+              <tr><td><b>Record type</b></td><td>Record type selected in the form. Write it as in Salesforce.</td>
+                <td>Case Mgmt</td></tr>
+              <tr><td><b>Owner</b></td><td><b>The CM</b> — the CM of the job; <b>Stays with me</b> — the Owner tick is
+                off; <b>This person or queue</b> — always the name you write (e.g. a CM queue).</td><td>The CM</td></tr>
+              <tr><td><b>Quick owners</b></td><td>Buttons under Owner in the form, next to "CM": one click sends the case
+                there. People or queues, separated by commas.</td><td>PSM - Tier1</td></tr>
+              <tr><td><b>Always @mention</b></td><td>People added to the form every time besides the CM, separated by
+                commas — e.g. your shift lead.</td><td>nobody</td></tr>
+              <tr><td><b>Post to the child case</b> / <b>parent case</b></td><td>Whether the post is ticked when the form
+                opens.</td><td>both ticked</td></tr>
+              <tr><td><b>Posts are seen by</b></td><td><b>Xometry Only</b> — employees only; <b>All Users</b> — also
+                external users who can see the case.</td><td>Xometry Only</td></tr>
+              <tr><td><b>Subject</b>, <b>Post to the child case</b>, <b>Parent case post</b></td><td>Your own texts.
+                <b>Reset texts to default</b> brings back the standard ones.</td><td>see below</td></tr>
+              <tr><td><b>Remember my last record type and ticks</b></td><td>The form opens with the record type and
+                ticks of your last child case instead of the ones above.</td><td>off</td></tr>
+            </table>
+
+            <h4>Writing your own texts</h4>
+            <p>Words in curly brackets are filled in by the tool when the form opens:</p>
+            <table class="opts">
+              <tr><th>Write</th><th>Becomes</th></tr>
+              <tr><td><code>{job}</code></td><td>the job number, e.g. J03AB1C</td></tr>
+              <tr><td><code>{parent}</code></td><td>the number of the open (parent) case</td></tr>
+              <tr><td><code>{cm}</code></td><td>@ and the CM's name; nothing if the job has no CM</td></tr>
+              <tr><td><code>{owner}</code></td><td>who gets the case: "CM @name" when it is the CM, otherwise the queue
+                or person, e.g. PSM - Tier1</td></tr>
+              <tr><td><code>{mentions}</code></td><td>everyone from the list: @CM, @other people</td></tr>
+              <tr><td><code>{cursor}</code></td><td>nothing — the cursor goes here, so you can start typing at once</td></tr>
+            </table>
+            <p>Example — the standard post to the child case:</p>
+            <pre class="example">Hi {mentions},
+{cursor}
+
+Please reply in the parent case {parent} when I can continue VQC.
+Thanks</pre>
+            <p>turns into (<b>|</b> is where the cursor waits for your question):</p>
+            <pre class="example">Hi @Jane Smith,
+|
+
+Please reply in the parent case 01234567 when I can continue VQC.
+Thanks</pre>
+            <p class="note">You can edit the text in the form before pressing Create. If you add or remove a person
+              after that, only the greeting line changes — the rest of your text stays.</p>
+
+            <h4>Good to know</h4>
+            <ul>
+              <li>Other fields of the new case (status, priority, origin…) get the defaults of the Salesforce New Case
+                form.</li>
+              <li>The parent case keeps its owner: if Salesforce moves it, the tool sets it back.</li>
+              <li>If a post or the owner change fails, the case is still created and the form says why. The post text
+                stays in the form — copy it to the feed.</li>
+              <li>After Create the button is locked until you change something, so pressing Enter twice does not make
+                two cases.</li>
+            </ul>
             <p class="needs">Needs Salesforce API access — the form offers a one-click grant window.</p>
             <figure class="shot" data-shot="child-case" data-todo="The Child case form next to the Case ERP panel"></figure>
           </article>

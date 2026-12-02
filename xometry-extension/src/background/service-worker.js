@@ -368,8 +368,25 @@ async function sfFindMentionable(session, name, { groups = false } = {}) {
   return (await sfMentionCompletions(session, name)).filter((c) => wanted.includes(c.kind));
 }
 
-// Только пользователи — для владельца кейса (группа владельцем быть не может)
-const sfActiveUsers = (session, name) => sfFindMentionable(session, name, { groups: false });
+// Кто может стать владельцем кейса по имени: очередь (точное Name или DeveloperName) или пользователь.
+// Chatter-группа владельцем быть не может — возвращается с kind 'group', чтобы объяснить почему. → [{ Id, Name, kind }]
+async function sfFindOwner(session, name) {
+  const s = soqlString(name);
+  const queues = await sfQuery(session, 'SELECT Id, Name FROM Group '
+    + `WHERE Type = 'Queue' AND (Name = '${s}' OR DeveloperName = '${s}') LIMIT 2`).catch(() => []);
+  if (queues.length) return queues.map((q) => ({ Id: q.Id, Name: q.Name, kind: 'queue' }));
+  return sfFindMentionable(session, name, { groups: true });
+}
+
+// Результат поиска владельца для формы: { found, many, fullName, kind }
+function ownerResult(list) {
+  const one = list.length === 1 ? list[0] : null;
+  return {
+    found: !!one && one.kind !== 'group', many: list.length > 1, fullName: one ? one.Name : '', kind: one ? one.kind : null,
+  };
+}
+
+const POST_VISIBILITY = ['InternalUsers', 'AllUsers'];
 
 // Подсказки «@» из Chatter для этого текста: пользователи и группы, без повторов
 async function sfMentionCompletions(session, name) {
@@ -410,18 +427,27 @@ async function sfResolveUsers(session, names) {
   return Object.fromEntries(entries);
 }
 
-// Для формы до создания: номер родительского кейса (в текст поста) и кого из людей можно @упомянуть
-async function sfChildCaseInfo(pageUrl, parentId, names) {
+// Для формы до создания: номер родительского кейса (в текст поста), кого из людей можно @упомянуть
+// и кто станет владельцем (owner: человек или очередь)
+async function sfChildCaseInfo(pageUrl, parentId, names, ownerName) {
   await childCaseAllowed();
   if (!SF_CASE_ID_RE.test(String(parentId || ''))) throw new Error('Parent case not found');
   const list = cleanUserNames(names);
+  const [owner] = cleanUserNames([ownerName]);
   const session = await sfSession(pageUrl);
-  const [parent] = await sfQuery(session, `SELECT CaseNumber FROM Case WHERE Id = '${parentId}'`);
-  const resolved = await sfResolveUsers(session, list);
+  const [[parent], resolved, ownerList] = await Promise.all([
+    sfQuery(session, `SELECT CaseNumber FROM Case WHERE Id = '${parentId}'`),
+    sfResolveUsers(session, list),
+    owner ? sfFindOwner(session, owner) : null,
+  ]);
   // В страницу — без Id пользователей: «найден / нет» и полное имя (видно, кого нашли по alias / логину)
   const users = Object.fromEntries(Object.entries(resolved)
     .map(([n, u]) => [n, { found: u.found, many: u.many, fullName: u.fullName, kind: u.kind }]));
-  return { parentNumber: (parent && parent.CaseNumber) || '', users };
+  return {
+    parentNumber: (parent && parent.CaseNumber) || '',
+    users,
+    owner: ownerList ? { name: owner, ...ownerResult(ownerList) } : null,
+  };
 }
 
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -453,9 +479,9 @@ function chatterSegments(text, mentions) {
   return segments;
 }
 
-// Пост в ленту кейса, видимость Xometry Only (InternalUsers). resolved — результат sfResolveUsers.
+// Пост в ленту кейса; visibility — Xometry Only (InternalUsers, по умолчанию) или AllUsers. resolved — результат sfResolveUsers.
 // Предупреждение — только про «@Имя» в тексте, которое не стало упоминанием. → { ok, warning } | { ok: false, error }
-async function sfPostToCase(session, caseId, post, resolved) {
+async function sfPostToCase(session, caseId, post, resolved, visibility = 'InternalUsers') {
   try {
     const text = String(post.text || '').trim().slice(0, 5000);
     if (!text) return { ok: false, error: 'empty text' };
@@ -471,7 +497,7 @@ async function sfPostToCase(session, caseId, post, resolved) {
       body: {
         feedElementType: 'FeedItem',
         subjectId: caseId,
-        visibility: 'InternalUsers',
+        visibility: POST_VISIBILITY.includes(visibility) ? visibility : 'InternalUsers',
         body: { messageSegments: segments },
       },
     });
@@ -509,19 +535,17 @@ async function sfCreateChildCase(pageUrl, input) {
   const [ownerName] = cleanUserNames([input.ownerName]);
   let newOwner = null;
   if (ownerName) {
-    const users = await sfActiveUsers(session, ownerName);
-    if (!users.length) {
-      // Не пользователь — может, Chatter-группа: её можно упомянуть, но владельцем кейса она быть не может
-      const any = await sfFindMentionable(session, ownerName, { groups: true });
-      if (any.length && any.every((x) => x.kind === 'group')) {
-        throw new Error(`Owner ${ownerName} is a Chatter group, not a user: a group cannot own a case`);
-      }
+    // Человек или очередь; Chatter-группу можно упомянуть, но владельцем кейса она быть не может
+    const found = await sfFindOwner(session, ownerName);
+    if (found.length && found.every((x) => x.kind === 'group')) {
+      throw new Error(`Owner ${ownerName} is a Chatter group, not a user or queue: a group cannot own a case`);
     }
-    if (users.length !== 1) {
-      throw new Error(`Owner ${ownerName}: ${users.length ? 'several Salesforce users with this name' : 'not found in Salesforce'}`);
+    if (found.length !== 1) {
+      throw new Error(`Owner ${ownerName}: ${found.length ? 'several Salesforce users or queues with this name' : 'not found in Salesforce'}`);
     }
-    newOwner = { id: users[0].Id, name: users[0].Name };
+    newOwner = { id: found[0].Id, name: found[0].Name };
   }
+  const visibility = POST_VISIBILITY.includes(input.visibility) ? input.visibility : 'InternalUsers';
 
   // Владелец родительского кейса — до создания: автоматика Salesforce (flow / триггер на дочерний кейс или пост)
   // может его сменить; в конце вернём как было
@@ -539,8 +563,8 @@ async function sfCreateChildCase(pageUrl, input) {
   if (input.post || input.parentPost) {
     resolved = await sfResolveUsers(session, cleanUserNames(input.mentions)).catch(() => ({}));
   }
-  const post = input.post ? await sfPostToCase(session, created.id, input.post, resolved) : null;
-  const parentPost = input.parentPost ? await sfPostToCase(session, parentId, input.parentPost, resolved) : null;
+  const post = input.post ? await sfPostToCase(session, created.id, input.post, resolved, visibility) : null;
+  const parentPost = input.parentPost ? await sfPostToCase(session, parentId, input.parentPost, resolved, visibility) : null;
 
   // Номер и владелец — пока кейс ещё наш: после передачи другому создатель может потерять к нему доступ
   const [row] = await sfQuery(session, `SELECT CaseNumber, Owner.Name FROM Case WHERE Id = '${created.id}'`).catch(() => []);
@@ -875,7 +899,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg && /^SF_(CHILD_CASE_META|CHILD_CASE_INFO|CREATE_CHILD_CASE)$/.test(msg.type) && sender.url) {
     const run = msg.type === 'SF_CHILD_CASE_META' ? sfChildCaseMeta(sender.url)
-      : msg.type === 'SF_CHILD_CASE_INFO' ? sfChildCaseInfo(sender.url, msg.parentId, msg.names)
+      : msg.type === 'SF_CHILD_CASE_INFO' ? sfChildCaseInfo(sender.url, msg.parentId, msg.names, msg.owner)
       : sfCreateChildCase(sender.url, msg.input);
     run.then(
       (data) => {

@@ -123,6 +123,20 @@ li { margin: 3px 0; }
 .whats-new h2 { border-bottom-color: transparent; }
 .version-block ul { margin-top: 2px; }
 
+/* Админские разделы — только в админском режиме (guide.js добавляет admin-on) */
+[data-admin]:not(.admin-on) { display: none; }
+
+code { padding: 1px 5px; border-radius: 4px; background: var(--panel); font-size: 13px; }
+.example {
+  margin: 6px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--panel); font-size: 13px; white-space: pre-wrap;
+}
+.opts { width: 100%; margin: 8px 0; border-collapse: collapse; font-size: 14px; }
+.opts th, .opts td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.opts th { color: var(--muted); font-weight: 600; }
+.opts.settings td:last-child { white-space: nowrap; }
+@media (max-width: 600px) { .opts.settings td:last-child { white-space: normal; } }
+
 .faq dt { font-weight: 600; margin-top: 14px; }
 .faq dd { margin: 4px 0 0 0; }
 

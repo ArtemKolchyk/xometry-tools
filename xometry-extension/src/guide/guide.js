@@ -64,7 +64,7 @@ function buildToc() {
     const h2 = $('h2', section);
     if (!h2) return;
     toc.append(el('a', { href: `#${section.id}`, className: 'toc-1', textContent: h2.textContent }));
-    $$('article', section).forEach((a) => {
+    $$('article', section).filter((a) => !a.hasAttribute('data-admin') || a.classList.contains('admin-on')).forEach((a) => {
       const h3 = $('h3', a);
       // Только название, без чипов
       const title = h3.firstChild && h3.firstChild.nodeType === Node.TEXT_NODE ? h3.firstChild.textContent.trim() : h3.textContent;
@@ -89,7 +89,9 @@ function trackCurrent() {
 // ---------------- Состояние скриптов ----------------
 async function markScripts() {
   const [enabled, prefs] = await Promise.all([XT.settings.getAll(), XT.prefs.get()]);
-  if (!prefs.adminMode) $$('[data-admin]').forEach((n) => n.remove());
+  // Админские разделы скрыты стилем с самого начала (guide.css): в админском режиме — показать, иначе убрать совсем
+  if (prefs.adminMode) $$('[data-admin]').forEach((n) => n.classList.add('admin-on'));
+  else $$('[data-admin]').forEach((n) => n.remove());
   $$('article[data-script]').forEach((a) => {
     const on = enabled[a.dataset.script] && !prefs.paused;
     $('h3', a).append(el('span', {

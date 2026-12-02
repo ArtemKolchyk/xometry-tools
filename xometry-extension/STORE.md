@@ -31,7 +31,7 @@ QC Center:
 • Accept All / Follow up / Reject All in the Submit Verdict dialog
 • Text highlighter
 
-Every tool can be turned on or off in the popup; the built-in guide (? in the popup) explains each one.
+Every tool can be turned on or off in the popup; the built-in guide (Guide button in the popup) explains each one.
 Settings can be exported and imported.
 The extension talks to Xometry ERP and your Salesforce org using your existing logins. Usage statistics (which tools
 are on, how often they are used and your Salesforce name; no case or customer data) go to the developer and can be

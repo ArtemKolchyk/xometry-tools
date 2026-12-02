@@ -150,7 +150,8 @@ function saveUser(data, recent) {
       case 'id': return data.id;
       case 'first seen': return (old && old[c]) || now;
       case 'last seen': return now;
-      case 'version': return data.version;
+      // «'» — текстом: иначе таблица примет 1.2.1 за дату (1 февраля 2001)
+      case 'version': return `'${data.version}`;
       case 'paused': return data.paused ? 1 : '';
       case 'admin': return data.admin ? 1 : '';
       case 'sf api': return data.sfApi === null ? '?' : (data.sfApi ? 1 : 0);
@@ -160,6 +161,10 @@ function saveUser(data, recent) {
     }
   });
   sh.getRange(rowNo, 1, 1, row.length).setValues([row]);
+  // Дата и время: видно, что строка обновляется каждый час
+  ['first seen', 'last seen'].forEach((name) => {
+    sh.getRange(rowNo, header.indexOf(name) + 1).setNumberFormat('dd.MM.yyyy HH:mm');
+  });
 }
 
 function rebuildSummary(recent) {
@@ -180,7 +185,9 @@ function rebuildSummary(recent) {
   }).sort((a, b) => b[1] - a[1]);
 
   const versions = {};
-  active.forEach((r) => { const v = r[col('version')]; versions[v] = (versions[v] || 0) + 1; });
+  // Старые строки: версия, которую таблица превратила в дату (1.2.1 → 01.02.2001) — обратно в 1.2.1
+  const versionText = (v) => (v instanceof Date ? `${v.getDate()}.${v.getMonth() + 1}.${v.getFullYear() % 100}` : String(v));
+  active.forEach((r) => { const v = versionText(r[col('version')]); versions[v] = (versions[v] || 0) + 1; });
 
   const sh = sheet('Summary');
   sh.clear();

@@ -226,6 +226,25 @@
         + 'job, subject) and creates a child case of the open case in Salesforce. Other fields get the defaults of '
         + 'the New Case form. Works together with the Case ERP panel.',
       defaultRecordType: 'Case Mgmt',
+      editor: 'child-case',
+      // Что стоит в форме при открытии. Шаблоны: {job}, {parent}, {cm}, {owner}, {mentions}, {cursor} — см. child-case-editor.js.
+      // ownerMode: 'cm' (владелец — CM) | 'me' (остаётся у создателя) | 'name' (ownerName: человек или очередь).
+      // visibility постов: 'InternalUsers' (Xometry Only) | 'AllUsers'. remember — запоминать тип записи и галочки.
+      options: {
+        recordType: 'Case Mgmt',
+        subject: '{job} ',
+        post: 'Hi {mentions},\n{cursor}\n\nPlease reply in the parent case {parent} when I can continue VQC.\nThanks',
+        parentPost: 'Sent child case to {owner}',
+        postOn: true,
+        parentOn: true,
+        ownerMode: 'cm',
+        ownerName: '',
+        // Кнопки быстрого выбора владельца под полем Owner (кроме CM, он есть всегда): люди или очереди
+        quickOwners: ['PSM - Tier1'],
+        mentions: [],
+        visibility: 'InternalUsers',
+        remember: false,
+      },
       permissions: { permissions: ['cookies'], origins: ['https://*.my.salesforce.com/*'] },
       permissionsRequired: true,
       permissionsLabel: 'Salesforce API access',

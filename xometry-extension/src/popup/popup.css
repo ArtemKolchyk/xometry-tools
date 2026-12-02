@@ -182,13 +182,13 @@ body.in-tab .app { max-height: none; margin: 24px auto; border: 1px solid var(--
 
 /* Кнопка гайда в заголовке и баннер What's new после обновления */
 .help {
-  margin-left: auto; align-self: center;
-  width: 22px; height: 22px; flex: none; padding: 0;
-  border: 1px solid var(--border); border-radius: 50%;
-  background: var(--bg); color: var(--muted);
-  font: 600 12px/20px system-ui, "Segoe UI", Arial, sans-serif; cursor: pointer;
+  margin-left: auto; flex: none;
+  height: 26px; padding: 0 12px;
+  border: 1px solid var(--accent); border-radius: 13px;
+  background: var(--accent-soft); color: var(--accent);
+  font: 600 12px system-ui, "Segoe UI", Arial, sans-serif; cursor: pointer; white-space: nowrap;
 }
-.help:hover { color: var(--accent); border-color: var(--accent); }
+.help:hover { background: var(--accent); color: #fff; }
 .nc-hint { margin-top: 6px; }
 .nc-hint.warn { color: var(--bad); }
 .nc-hint a { color: var(--accent); cursor: pointer; }
@@ -353,6 +353,16 @@ body.in-tab .app { max-height: none; margin: 24px auto; border: 1px solid var(--
 }
 .ar-num { width: 64px; }
 .tc-status { flex: none; width: 140px; }
+
+/* Редактор Child case */
+.cc-label { flex: none; width: 110px; color: var(--muted, #706e6b); }
+.cc-row .hl-text, .cc-pair { flex: 1; min-width: 0; }
+.cc-pair { display: flex; gap: 6px; }
+.cc-pair .ar-select { flex: none; }
+.cc-pair .hl-text.off { opacity: .45; }
+.cc-text { margin-left: 0; width: 100%; box-sizing: border-box; }
+.cc-hint { margin: -2px 0 0 116px; font-size: 11px; }
+.cc-sep { border-top: 1px dashed var(--border); margin: 2px 0; }
 
 /* Редактор кнопок Case quick text */
 .qt-list { display: flex; flex-direction: column; gap: 6px; width: 100%; }
