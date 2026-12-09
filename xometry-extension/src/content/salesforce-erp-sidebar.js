@@ -168,6 +168,62 @@
     fetchHistory(ids.filter(XT.caseHistory.isCaseId));
   }
 
+  // ---------------- Pending без ответа (настройка ERP sidebar: pendingWait) ----------------
+  // Уголок карточки: оранжевый — кейс в Pending без ответа дольше warnHours, красный — дольше alertHours.
+  // Отсчёт — от нашего последнего письма или последнего перехода в Pending (что позже), считает background
+  // (SF_PENDING_WAIT). Данные в памяти, обновляются раз в WAIT_TTL_MS: ответ пришёл — статус сменится, уголок уйдёт.
+  const WAIT_TTL_MS = 5 * 60000;
+  const WAIT_ERROR_RETRY_MS = 60000;
+  // Фиолетовый / красный: не сливаются ни с жёлтой (Non-std), ни с зелёной (Standard) карточкой
+  const WAIT_COLORS = { warn: '#7f3fd9', alert: '#ea001e' };
+  let waitOpts = { ...(XT.registry.getScript(SCRIPT_ID).options || {}) };
+  let waitOn = waitOpts.pendingWait !== false;
+  const waitData = new Map();    // caseId (15 символов) -> { time, status, since }
+  const waitState = new Map();   // caseId (15) -> { status: 'loading' | 'error', message, time }
+  const id15 = (id) => String(id || '').slice(0, 15);
+
+  function loadWait() {
+    if (!waitOn) return;
+    const now = Date.now();
+    const ids = [...new Set(rows.filter(showsCard).map((r) => r.caseId).filter(Boolean))].filter((id) => {
+      const st = waitState.get(id15(id));
+      if (st && (st.status === 'loading' || now - st.time < WAIT_ERROR_RETRY_MS)) return false;
+      const d = waitData.get(id15(id));
+      return !d || now - d.time > WAIT_TTL_MS;
+    });
+    for (let i = 0; i < ids.length; i += HIST_BATCH) {
+      const batch = ids.slice(i, i + HIST_BATCH);
+      batch.forEach((id) => waitState.set(id15(id), { status: 'loading', time: now }));
+      XT.sendToBackground({ type: 'SF_PENDING_WAIT', caseIds: batch })
+        .then((byCase) => batch.forEach((id) => {
+          const d = byCase[id15(id)];
+          waitData.set(id15(id), { time: Date.now(), status: d ? d.status : '', since: d ? d.since : null });
+          waitState.delete(id15(id));
+        }))
+        .catch((err) => batch.forEach((id) =>
+          waitState.set(id15(id), { status: 'error', message: err.message, time: Date.now() })))
+        .finally(renderAll);
+    }
+  }
+
+  // → { level: 'warn' | 'alert', text } | { error } | null (не Pending, ещё мало времени, нет данных)
+  function waitInfo(caseId) {
+    if (!waitOn || !caseId) return null;
+    const st = waitState.get(id15(caseId));
+    if (st && st.status === 'error') return { error: st.message };
+    const d = waitData.get(id15(caseId));
+    if (!d || !d.since) return null;
+    const age = Date.now() - d.since;
+    const warn = Number(waitOpts.warnHours) || 2;
+    const alert = Math.max(warn, Number(waitOpts.alertHours) || 4);
+    if (age < warn * 3600000) return null;
+    const { formatDuration: dur, formatTime: at } = XT.caseHistory;
+    return {
+      level: age >= alert * 3600000 ? 'alert' : 'warn',
+      text: `Pending without reply: ${dur(age)} (since ${at(d.since)} — our last email or change to Pending)`,
+    };
+  }
+
   // Метка на карточке: ⏱ 3m (ушёл в Pending), ⏳ 45m (ещё в работе)
   function timelineChip(caseId, partCount) {
     if (!timelineOn) return '';
@@ -294,6 +350,8 @@
       partnerId: (data && data.partnerId) || '',
       vendor: (data && data.acceptedVendor) || '',
       parts,
+      // Временный скрипт New STD templates: партнёр, процессы и шаблоны (salesforce-std-template.js)
+      std: XT.stdTemplate ? XT.stdTemplate.parseJob(data) : null,
     };
   }
 
@@ -376,7 +434,7 @@
         const key = tr.getAttribute('data-row-key-value') || deepText(subjectCell);
         found.push({
           key,
-          caseId: timelineOn ? findCaseId(tr, key) : null,
+          caseId: timelineOn || waitOn ? findCaseId(tr, key) : null,
           tr,
           table,
           scroller,
@@ -389,6 +447,7 @@
     rows = found;
     rows.filter(showsCard).forEach((r) => enqueue(r.jobId));
     loadHistory();
+    loadWait();
     renderAll();
   }
 
@@ -449,9 +508,16 @@
       renderAll();
     });
 
-    card.append(main, toggle);
+    // Уголок Pending without reply — треугольник в левом верхнем углу карточки, сразу за цветной полосой
+    const corner = document.createElement('div');
+    Object.assign(corner.style, {
+      position: 'absolute', top: '0', left: '0', width: '16px', height: '16px', display: 'none',
+      clipPath: 'polygon(0 0, 100% 0, 0 100%)', cursor: 'help',
+    });
+
+    card.append(main, toggle, corner);
     layer.append(card, details);
-    c = { card, main, toggle, details };
+    c = { card, main, toggle, details, corner };
     cards.set(key, c);
     return c;
   }
@@ -515,7 +581,7 @@
   }
 
   function renderCard(row) {
-    const { card, main, toggle, details } = getCard(row.key);
+    const { card, main, toggle, details, corner } = getCard(row.key);
     const entry = cacheGet(row.jobId);
     const st = state.get(row.jobId);
     let color = COLORS.neutral;
@@ -532,6 +598,11 @@
       color = summary.allStd ? COLORS.std : COLORS.nonstd;
       const n = summary.partCount;
       html = `<b>${summary.allStd ? 'Standard' : 'Non-std'}</b><span>${n} part ID${n === 1 ? '' : 's'}</span>`;
+      if (XT.stdTemplate) {
+        // Кеш до появления скрипта — без данных о шаблоне: перечитываем джобу один раз
+        if (!('std' in summary) && XT.stdTemplate.isOn() && !(st && st.status)) enqueue(row.jobId, true);
+        html += XT.stdTemplate.badgeHtml(summary.std);
+      }
       if (st && st.status === 'loading') html += '<span style="opacity:.6">↻</span>';
       html += timelineChip(row.caseId, summary.partCount);
       const ageMin = Math.round((Date.now() - entry.time) / 60000);
@@ -548,6 +619,21 @@
 
     Object.assign(card.style, { background: color.bg, borderLeftColor: color.border, color: color.text });
     setHtml(main, html);
+
+    // Pending without reply: уголок и строка в подсказке
+    const wait = waitInfo(row.caseId);
+    if (wait && wait.level) {
+      // Полоса слева и треугольник одного цвета — «флажок» (Std / Non-std видно по фону карточки)
+      Object.assign(corner.style, { display: '', background: WAIT_COLORS[wait.level] });
+      card.style.borderLeftColor = WAIT_COLORS[wait.level];
+      card.style.paddingLeft = '13px';   // текст карточки не под треугольником
+      corner.title = wait.text;
+      title = `${wait.text}\n\n${title}`;
+    } else {
+      corner.style.display = 'none';
+      card.style.paddingLeft = '8px';
+      if (wait && wait.error) title = `Pending without reply: ${wait.error}\n\n${title}`;
+    }
     main.title = title;
     main.onclick = (e) => {
       if (e.shiftKey) {
@@ -683,10 +769,19 @@
       histState.clear();
       if (running) scanTables();
     });
+    // Pending без ответа: включили — сбрасываем старые ошибки (доступ к API могли выдать)
+    XT.options.watch(SCRIPT_ID, (o) => {
+      const on = o.pendingWait !== false;
+      waitOpts = o;
+      if (on !== waitOn) { waitOn = on; waitState.clear(); }
+      if (running) scanTables();
+    });
     XT.watchlist.watch((lists) => {
       watch = lists;
       if (running) renderAll();
     });
+    // New STD templates: загрузился список партнёров или скрипт включили / выключили
+    if (XT.stdTemplate) XT.stdTemplate.subscribe(() => { if (running) renderAll(); });
     XT.settings.watch(SCRIPT_ID, (on) => (on ? start() : stop()));
   });
 })();

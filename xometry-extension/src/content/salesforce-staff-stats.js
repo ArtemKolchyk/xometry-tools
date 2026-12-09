@@ -11,7 +11,8 @@
 //                дольше 6 часов, считая от последнего. Часовые пояса и графики не нужны, ночная смена не режется;
 //                столбец Shift — первое и последнее письмо смены (время этого компьютера);
 //   7 days     — последние 7 суток;
-//   This month — с начала текущего месяца (полночь 1-го числа по времени этого компьютера).
+//   This month — с начала текущего месяца (полночь 1-го числа по времени этого компьютера);
+//   Custom     — свой период: с даты «from» по дату «to» включительно (до 93 дней, время этого компьютера).
 // Письма — Salesforce API (background, SF_STAFF_EMAILS, один запрос на всех), история — XT.caseHistory, детали — ERP.
 (function () {
   'use strict';
@@ -24,7 +25,8 @@
   const REFRESH_MS = 60 * 60000;    // письма перечитываем раз в час (и по ↻, и при смене периода)
   const ERROR_RETRY_MS = 60000;
   const ERP_CONCURRENT = 2;         // запросов в ERP одновременно (за месяц — сотни jobs, грузятся один раз)
-  const KEEP_MS = 45 * 86400000;    // завершённые кейсы и детали jobs не меняются: храним дольше самого длинного периода
+  const KEEP_MS = 100 * 86400000;   // завершённые кейсы и детали jobs не меняются: храним дольше самого длинного периода
+  const CUSTOM_MAX_DAYS = 93;       // свой период — не длиннее (так же проверяет background)
   const SHIFT_LOOKBACK_MS = 30 * 3600000;   // где искать смену
   const SHIFT_GAP_MS = 6 * 3600000;         // перерыв между письмами длиннее — это уже другая смена
   const GAP = 12;                   // от плашки Queue summary
@@ -34,7 +36,7 @@
   const JOB_IN_SUBJECT_RE = /\bJ(?=[0-9A-Z]*\d)[0-9A-Z]{6,10}\b/i;
   const COUNT_RE = /(\d[\d,.\s]*)(\+)?\s*items?\b/i;
   // 'day' — смена (ключ прежний, чтобы сохранённый выбор не сбился)
-  const PERIODS = [['day', 'Shift'], ['week', '7 days'], ['month', 'This month']];
+  const PERIODS = [['day', 'Shift'], ['week', '7 days'], ['month', 'This month'], ['custom', 'Custom…']];
   const { deepQueryAll, deepText, isVisible, escapeHtml, headerLabels } = XT.dom;
 
   const script = XT.registry.getScript(SCRIPT_ID);
@@ -76,18 +78,57 @@
     return now.getTime() - SHIFT_LOOKBACK_MS;
   }
 
+  // ---------------- Свой период ----------------
+  // Даты — строки YYYY-MM-DD (как у <input type="date">), границы — полночь по времени этого компьютера
+  const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const dateStr = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  const dayStart = (s, plusDays = 0) => {
+    const [y, m, d] = s.split('-').map(Number);
+    return new Date(y, m - 1, d + plusDays).getTime();
+  };
+  // { since, until } — [с полуночи from, до полуночи после to) | { error }
+  function customRange() {
+    const from = opts.customFrom;
+    const to = opts.customTo;
+    if (!DATE_RE.test(from || '') || !DATE_RE.test(to || '')) return { error: 'Choose both dates' };
+    const since = dayStart(from);
+    const until = dayStart(to, 1);
+    if (since >= until) return { error: '"From" is after "to"' };
+    if (since > Date.now()) return { error: 'The period starts in the future' };
+    if (until - since > CUSTOM_MAX_DAYS * 86400000) return { error: `Up to ${CUSTOM_MAX_DAYS} days` };
+    return { since, until };
+  }
+  // По умолчанию — прошлый месяц целиком
+  function defaultCustom() {
+    const now = new Date();
+    return {
+      customFrom: dateStr(new Date(now.getFullYear(), now.getMonth() - 1, 1)),
+      customTo: dateStr(new Date(now.getFullYear(), now.getMonth(), 0)),
+    };
+  }
+  // Ключ данных: свой период — вместе с датами (сменили дату — данные уже не те)
+  const periodKey = (o = opts) => (o.period === 'custom' ? `custom:${o.customFrom}:${o.customTo}` : o.period);
+
   async function refresh() {
     const id = ++runId;
     const period = opts.period;
+    const key = periodKey();
     lastAttempt = Date.now();
     loading = true;
     loadError = '';
     histError = '';
     histMem.clear();
     partErrors.clear();
+    let sinceMs = periodStart(period);
+    let untilMs = null;
+    if (period === 'custom') {
+      const r = customRange();
+      if (r.error) { loading = false; loadError = r.error; data = null; tick(); return; }
+      ({ since: sinceMs, until: untilMs } = r);
+    }
     tick();
     try {
-      const emails = await XT.sendToBackground({ type: 'SF_STAFF_EMAILS', userNames: EMPLOYEES, sinceMs: periodStart(period) });
+      const emails = await XT.sendToBackground({ type: 'SF_STAFF_EMAILS', userNames: EMPLOYEES, sinceMs, untilMs });
       if (id !== runId) return;
       // Письма по сотрудникам (по возрастанию времени — так сортирует запрос)
       const lists = new Map(EMPLOYEES.map((n) => [n.toLowerCase(), []]));
@@ -117,13 +158,13 @@
         list.forEach((e) => { cases.set(e.caseId, jobOf.get(e.caseId)); all.set(e.caseId, jobOf.get(e.caseId)); });
         byEmp.set(name, { emails: list.length, cases, shift });
       });
-      data = { period, time: Date.now(), byEmp, all };
+      data = { period, key, time: Date.now(), byEmp, all };
     } catch (err) {
       if (id === runId) loadError = err.message;
     } finally {
       if (id === runId) loading = false;
     }
-    if (id !== runId || !data || data.period !== period) { tick(); return; }
+    if (id !== runId || !data || data.key !== key) { tick(); return; }
     tick();
     await Promise.all([loadHistory(id), loadParts(id)]);
   }
@@ -262,6 +303,7 @@
       text-transform:none;letter-spacing:0;cursor:pointer}
     ${S} .xt-ctl:focus{outline:none;border-color:#0176d3;box-shadow:0 0 0 1px #0176d3}
     ${S} .xt-btn{padding:0 5px;font-size:12px;min-width:22px}
+    ${S} .xt-date{width:118px;padding:0 3px;font-weight:600}
   </style>`;
 
   const cell = (value, { title = '', zero = false } = {}) =>
@@ -327,13 +369,22 @@
   }
 
   function render() {
-    const current = data && data.period === opts.period;
+    const current = data && data.key === periodKey();
     const updated = current
       ? `Updated ${hm(data.time)}. ` : '';
+    // Свой период: два поля даты (по включительно), не позже сегодня
+    const today = dateStr(new Date());
+    const dates = opts.period !== 'custom' ? '' : `<input type="date" data-xt="from" class="xt-ctl xt-date" max="${today}" `
+      + `value="${escapeHtml(opts.customFrom || '')}" title="From (included)">`
+      + '<span style="text-transform:none;letter-spacing:0">–</span>'
+      + `<input type="date" data-xt="to" class="xt-ctl xt-date" max="${today}" `
+      + `value="${escapeHtml(opts.customTo || '')}" title="To (included). Up to ${CUSTOM_MAX_DAYS} days">`;
     const cap = '<div class="xt-cap"><span>Staff stats</span><span class="xt-sp"></span>'
       + '<select data-xt="period" class="xt-ctl" title="Shift: each employee\'s current or last shift (emails with no '
-      + `break longer than 6 hours). 7 days: the last 7 days. This month: since the 1st of the month">${
+      + 'break longer than 6 hours). 7 days: the last 7 days. This month: since the 1st of the month. Custom: your own '
+      + `dates, up to ${CUSTOM_MAX_DAYS} days">${
         PERIODS.map(([v, label]) => `<option value="${v}"${opts.period === v ? ' selected' : ''}>${label}</option>`).join('')}</select>`
+      + dates
       + `<button data-xt="refresh" class="xt-ctl xt-btn" title="${escapeHtml(updated + (loadError ? `Last refresh failed: ${loadError}. ` : ''))}`
       + 'Refresh (also retries failed ERP jobs)">↻</button>'
       + `<button data-xt="collapse" class="xt-ctl xt-btn" title="${opts.collapsed ? 'Show all employees' : 'Show only the Team row'}">`
@@ -373,7 +424,16 @@
   bar.addEventListener('change', (event) => {
     const t = event.target;
     if (t.dataset.xt === 'period' && PERIODS.some(([v]) => v === t.value)) {
-      saveOption({ period: t.value });
+      // Свой период впервые — прошлый месяц целиком, даты можно сменить рядом
+      const patch = { period: t.value };
+      if (t.value === 'custom' && (!DATE_RE.test(opts.customFrom || '') || !DATE_RE.test(opts.customTo || ''))) {
+        Object.assign(patch, defaultCustom());
+      }
+      saveOption(patch);
+      refresh();
+    } else if (t.dataset.xt === 'from' || t.dataset.xt === 'to') {
+      if (!DATE_RE.test(t.value)) return;   // поле ещё не дозаполнено
+      saveOption({ [t.dataset.xt === 'from' ? 'customFrom' : 'customTo']: t.value });
       refresh();
     }
     t.blur();
@@ -390,7 +450,7 @@
 
   const editing = () => {
     const a = document.activeElement;
-    return !!a && bar.contains(a) && a.matches('select.xt-ctl');
+    return !!a && bar.contains(a) && a.matches('select.xt-ctl, input.xt-ctl');
   };
 
   // ---------------- Место в шапке ----------------
@@ -508,8 +568,9 @@
   // Период и свёрнутость: сохранённые значения и выбор из других вкладок
   XT.options.watch(SCRIPT_ID, (o) => {
     const period = PERIODS.some(([v]) => v === o.period) ? o.period : 'day';
-    const changed = period !== opts.period;
+    const before = periodKey();
     opts = { ...o, period, collapsed: !!o.collapsed };
+    const changed = periodKey() !== before;
     if (running && changed && lastAttempt) refresh();
     else if (running) tick();
   });

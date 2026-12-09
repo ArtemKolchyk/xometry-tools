@@ -46,9 +46,15 @@
     const entry = {
       time: Date.now(), loading: true, error: null,
       job: (prev && prev.job) || null, order: (prev && prev.order) || null,
+      shipTo: (prev && prev.shipTo) || null, shipToError: null,
     };
     data.set(jobId, entry);
     render();
+    // Куда отправляет партнёр — отдельный REST-запрос; его ошибка не мешает остальной плашке
+    XT.erp.jobShipTo(jobId, { fresh: force })
+      .then((s) => { entry.shipTo = s; })
+      .catch((err) => { entry.shipToError = err.message; })
+      .finally(render);
     try {
       const i = await XT.erp.jobOrderInfo(jobId, { fresh: force });
       entry.job = { notes: i.notes, vendor: i.vendor, orderId: i.orderId, blocked: i.shippingBlocked };
@@ -220,7 +226,7 @@
 
     const warn = e && e.error ? `<div style="color:#8e030f">⚠ ${escapeHtml(e.error)}</div>` : '';
 
-    const shippingBlock = shippingBlockHtml(jobId, job);
+    const shippingBlock = shippingBlockHtml(jobId, job, e);
 
     // CM — в верхней строке, после номера заказа; справа — Partner Shipping Block и кнопка Child case
     const cc = childCase();
@@ -228,6 +234,7 @@
       <div style="min-width:0;flex:1 1 auto">${head}
       <div style="${ROW}"><span style="${LABEL}">Customer</span>${customerSign}${customer}</div>
       <div style="${ROW}"><span style="${LABEL}">Partner</span>${partnerSign}${partner}</div>
+      ${XT.stdTemplate ? XT.stdTemplate.rowHtml(jobId) : ''}
       <div style="${ROW};align-items:flex-start"><span style="${LABEL}">Notes</span>${notes}</div>
       <div style="${ROW}"><span style="${LABEL}"></span>${staffToggle}</div>
       ${staffList}${warn}</div>
@@ -244,7 +251,32 @@
   let shipToggleOn = false;
   const shipState = new Map();   // jobId -> { saving: true } | { error }
 
-  function shippingBlockHtml(jobId, job) {
+  // Куда отправляет партнёр: Xometry (склад) или сразу заказчику (drop ship); адрес — в подсказке
+  const SHIP_TO = {
+    xometry: { text: 'Xometry', color: '#0176d3' },
+    customer: { text: 'Customer', color: '#dd7a01' },
+    mixed: { text: 'Xometry + Customer', color: '#dd7a01' },
+  };
+  function shipToHtml(e) {
+    const s = e && e.shipTo;
+    const kind = s && SHIP_TO[s.to];
+    let value;
+    let tip;
+    if (kind) {
+      value = `<b style="color:${kind.color};font-weight:700">${kind.text}</b>`;
+      tip = `Partner ships to:\n${s.places.join('\n')}`;
+    } else if (e && e.shipToError) {
+      value = '<span style="color:#8e030f">⚠</span>';
+      tip = `Ship-to not loaded from ERP: ${e.shipToError}`;
+    } else {
+      value = `<span style="${MUTED}">${s ? 'not set' : '…'}</span>`;
+      tip = s ? 'ERP has no shipping address for this job' : 'Loading from ERP';
+    }
+    return `<span title="${escapeHtml(tip)}" style="font-size:11px;white-space:nowrap">`
+      + `<span style="${MUTED}">Ships to </span>${value}</span>`;
+  }
+
+  function shippingBlockHtml(jobId, job, e) {
     const blocked = job ? job.blocked : null;
     const known = typeof blocked === 'boolean';
     const st = shipState.get(jobId) || {};
@@ -252,8 +284,8 @@
     const title = !known ? 'State not loaded from ERP'
       : !shipToggleOn ? `${blocked ? 'On: the partner cannot ship' : 'Off: the partner can ship'}.\n`
         + 'To switch it here, turn on "Shipping block toggle" in the extension popup (Salesforce).'
-      : blocked ? 'On: the partner cannot ship to the customer. Click to unblock'
-      : 'Off: the partner can ship to the customer. Click to block';
+      : blocked ? 'On: the partner cannot ship. Click to unblock'
+      : 'Off: the partner can ship. Click to block';
     const label = st.saving ? 'Saving…' : known ? (blocked ? 'On' : 'Off') : '—';
     const track = known && blocked ? '#0176d3' : '#c9c9c9';
     const knob = known && !blocked ? 'left:2px' : 'right:2px';
@@ -267,6 +299,7 @@
           </span>
           <b style="font-weight:600">${label}</b>
         </span>
+        ${shipToHtml(e)}
         ${st.error ? `<span style="color:#8e030f;font-size:11px;max-width:160px;white-space:normal">⚠ ${escapeHtml(st.error)}</span>` : ''}
       </div>`;
   }
@@ -276,9 +309,12 @@
     const current = entry && entry.job && entry.job.blocked;
     if (!shipToggleOn || typeof current !== 'boolean' || (shipState.get(jobId) || {}).saving) return;
     const next = !current;
+    const to = entry.shipTo && SHIP_TO[entry.shipTo.to];
+    const dest = to ? (entry.shipTo.to === 'xometry' ? 'Xometry' : entry.shipTo.to === 'customer' ? 'the customer' : 'Xometry and the customer')
+      : 'their destination';
     const question = next
-      ? `Block partner shipping for ${jobId}?\n\nThe partner will NOT be able to ship the parts to the customer.`
-      : `Unblock partner shipping for ${jobId}?\n\nThe partner will be able to ship the parts to the customer.`;
+      ? `Block partner shipping for ${jobId}?\n\nThe partner will NOT be able to ship the parts to ${dest}.`
+      : `Unblock partner shipping for ${jobId}?\n\nThe partner will be able to ship the parts to ${dest}.`;
     if (!window.confirm(question)) return;
 
     shipState.set(jobId, { saving: true });
@@ -331,7 +367,10 @@
     if (!target) return;
     event.stopPropagation();
     const act = target.dataset.act;
-    if (act === 'refresh' && currentJobId) load(currentJobId, true);
+    if (act === 'refresh' && currentJobId) {
+      load(currentJobId, true);
+      if (XT.stdTemplate) XT.stdTemplate.refresh(currentJobId);
+    }
     if (act === 'notes') notesOpen = !notesOpen;
     if (act === 'staff') staffOpen = !staffOpen;
     if ((act === 'notes' && notesOpen) || (act === 'staff' && staffOpen)) XT.usage.track('sf-case-info-panel', act);
@@ -402,5 +441,6 @@
   XT.watchlist.watch((lists) => { watch = lists; lastHtml = ''; render(); });
   XT.settings.watch(SHIP_SCRIPT_ID, (on) => { shipToggleOn = on; render(); });
   if (childCase()) childCase().onChange = render;
+  if (XT.stdTemplate) XT.stdTemplate.subscribe(render);
   XT.settings.watch(SCRIPT_ID, (enabled) => (enabled ? start() : stop()));
 })();

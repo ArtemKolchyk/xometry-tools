@@ -68,7 +68,7 @@ function renderWatchlistPage(kind) {
   store.get(kind).then((loaded) => { entries = loaded; render(); });
 
   return [el('div', { className: 'script' }, [
-    el('p', { textContent: `ERP sidebar cards get a ▲! sign in the entry's color; `
+    el('p', { textContent: `SF cases sidebar cards get a ▲! sign in the entry's color; `
       + `the note shows on hover and in More. ${info.hint}, ignoring case and punctuation: `
       + '"Acme" also matches "ACME, Inc.".' }),
     el('div', { className: 'hl-editor wl-editor' }, [list, addBtn]),

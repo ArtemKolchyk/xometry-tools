@@ -50,6 +50,23 @@
       return v;
     });
 
+  // Куда партнёр отправляет детали джобы (REST job: shippingDestinations — по группам деталей,
+  // shippingDestination — основной адрес). Склад Xometry — адрес с именем «Xometry».
+  // Резолвится { to: 'xometry' | 'customer' | 'mixed' | null, places: ['Xometry · 7951 Cessna Ave, Gaithersburg, MD', ...] }.
+  const IS_XOMETRY_RE = /\bxometry\b/i;
+  XT.erp.jobShipTo = async (jobId, opts) => {
+    const j = await XT.erp.getJson(XT.erp.jobApiUrl(jobId), opts);
+    const list = (j && Array.isArray(j.shippingDestinations) && j.shippingDestinations.length
+      ? j.shippingDestinations : [j && j.shippingDestination])
+      .map((s) => s && s.destination).filter(Boolean);
+    const kinds = new Set(list.map((d) => (IS_XOMETRY_RE.test(d.name || '') ? 'xometry' : 'customer')));
+    const places = [...new Set(list.map((d) => [
+      d.name,
+      [d.streetLine1, d.city, d.state || d.province, d.country !== 'United States' ? d.country : ''].filter(Boolean).join(', '),
+    ].filter(Boolean).join(' · ')))];
+    return { to: kinds.size > 1 ? 'mixed' : [...kinds][0] || null, places };
+  };
+
   // Сколько jobs партнёр выполнил: { completedJobs }. vendor — acceptedVendor джобы.
   XT.erp.partnerStats = (vendor, opts) => XT.erp.getJson(XT.erp.vendorStatsUrl(vendor), opts)
     .then((d) => ({ completedJobs: d && d.total_completed_jobs }));

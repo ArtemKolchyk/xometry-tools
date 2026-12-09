@@ -3,7 +3,8 @@
 'use strict';
 
 // Реестр скриптов (значения по умолчанию переключателей) и статистика включённых скриптов
-importScripts('/src/common/registry.js', '/src/background/usage-stats.js', '/src/background/new-case-alert.js');
+importScripts('/src/common/registry.js', '/src/background/usage-stats.js', '/src/background/new-case-alert.js',
+  '/src/background/std-partners.js');
 
 const ERP_API_ORIGINS = ['https://api.xometry.com/', 'https://www.xometry.com/api/'];
 const OPEN_TAB_ORIGINS = ['https://www.xometry.com/'];
@@ -56,7 +57,7 @@ async function erpFetch(url, init = {}, { trackAuth = true } = {}) {
 }
 
 // ---------------- Общий кеш ответов ERP ----------------
-// Одни и те же данные просят несколько скриптов и вкладок сразу (ERP sidebar и плашка кейса, 2–3 вкладки SF).
+// Одни и те же данные просят несколько скриптов и вкладок сразу (SF cases sidebar и плашка кейса, 2–3 вкладки SF).
 // Одинаковый запрос, который уже идёт, не отправляется второй раз: все ждут один ответ.
 // Готовый ответ живёт MEMO_TTL_MS; fresh: true (кнопки ↻, Shift+click) — всегда новый запрос.
 // Кеш в памяти service worker: Chrome выгружает его через ~30 с простоя, и кеш просто начинается заново.
@@ -247,20 +248,71 @@ async function sfCaseHistory(pageUrl, caseIds) {
   }));
 }
 
+// ---------------- Salesforce API: Pending без ответа (уголок на карточках SF cases sidebar, настройка pendingWait) ----------------
+// Для каждого кейса: текущий статус и, если Pending, с какого момента ждём ответа — самое позднее из: последний переход
+// в Pending (CaseHistory), последнее наше письмо из кейса (EmailMessage, не входящее), создание кейса.
+// → { caseId (15 символов): { status, since } } (since — ms, только для Pending)
+const ERP_SIDEBAR_SCRIPT = 'sf-erp-sidebar';
+const SF_PENDING_RE = /^pending$/i;
+
+async function sfPendingWait(pageUrl, caseIds) {
+  const key = `xt:options:${ERP_SIDEBAR_SCRIPT}`;
+  const opts = (await chrome.storage.sync.get(key))[key] || {};
+  if (!(await scriptEnabled(ERP_SIDEBAR_SCRIPT)) || opts.pendingWait === false) {
+    throw new Error('Turn on "Mark Pending cases without reply" in the SF cases sidebar settings first');
+  }
+  const ids = (Array.isArray(caseIds) ? caseIds : []).filter((id) => SF_CASE_ID_RE.test(id)).slice(0, SF_MAX_CASES);
+  if (!ids.length) return {};
+  const session = await sfSession(pageUrl);
+  const list = (arr) => arr.map((id) => `'${id}'`).join(',');
+  const cases = await sfQuery(session, `SELECT Id, Status, CreatedDate FROM Case WHERE Id IN (${list(ids)})`);
+  const pending = cases.filter((c) => SF_PENDING_RE.test(c.Status || '')).map((c) => c.Id);
+  const latest = new Map();   // caseId (15 символов) → ms
+  const bump = (id, time) => {
+    const key = String(id).slice(0, 15);
+    const t = Date.parse(time);
+    if (Number.isFinite(t) && t > (latest.get(key) || 0)) latest.set(key, t);
+  };
+  if (pending.length) {
+    // Письма — не обязательны: не прочитались — считаем хотя бы от перехода в Pending
+    const [history, emails] = await Promise.all([
+      sfQuery(session, 'SELECT CaseId, NewValue, CreatedDate FROM CaseHistory '
+        + `WHERE CaseId IN (${list(pending)}) AND Field = 'Status'`),
+      sfQuery(session, 'SELECT ParentId, MAX(MessageDate) lastSent FROM EmailMessage '
+        + `WHERE ParentId IN (${list(pending)}) AND Incoming = false AND Status != '5' GROUP BY ParentId`)
+        .catch((e) => { console.warn('[XT] pending wait: emails', e.message); return []; }),
+    ]);
+    history.filter((h) => SF_PENDING_RE.test(String(h.NewValue || ''))).forEach((h) => bump(h.CaseId, h.CreatedDate));
+    emails.forEach((e) => bump(e.ParentId, e.lastSent));
+  }
+  const out = {};
+  cases.forEach((c) => {
+    const isPending = SF_PENDING_RE.test(c.Status || '');
+    const key = c.Id.slice(0, 15);
+    // Ответ страница ищет по 15 первым символам ID (в таблице может быть 15- или 18-символьный)
+    out[key] = { status: c.Status || '', since: isPending ? (latest.get(key) || Date.parse(c.CreatedDate) || null) : null };
+  });
+  return out;
+}
+
 // ---------------- Salesforce API: письма сотрудников (Staff stats, админский скрипт) ----------------
 // Отправленные (Status '3' = Sent, не черновики и не входящие) письма из кейсов, автор — один из сотрудников,
 // начиная с sinceMs (начало периода считает страница: месяц — по её часовому поясу); один запрос на всех.
 // Только при включённом скрипте и админском режиме.
 const STAFF_STATS_SCRIPT = 'sf-staff-stats';
-const STAFF_MAX_DAYS = 32;   // самый длинный период — с начала месяца
+const STAFF_MAX_DAYS = 93;        // самый длинный период (свой период — до трёх месяцев)
+const STAFF_MAX_LOOKBACK_DAYS = 400;   // насколько далеко в прошлое можно начать свой период
 const STAFF_MAX_USERS = 20;
 
-async function sfStaffEmails(pageUrl, userNames, sinceMs) {
+// [sinceMs, untilMs) — untilMs не обязателен (до текущего момента)
+async function sfStaffEmails(pageUrl, userNames, sinceMs, untilMs) {
   if (!(await scriptEnabled(STAFF_STATS_SCRIPT, { admin: true }))) {
     throw new Error('Staff stats: turn on admin mode and the script in the popup');
   }
-  if (typeof sinceMs !== 'number' || !(sinceMs < Date.now()) || Date.now() - sinceMs > STAFF_MAX_DAYS * 86400000) {
-    throw new Error('Bad period');
+  const end = untilMs == null ? Date.now() : untilMs;
+  if (typeof sinceMs !== 'number' || typeof end !== 'number' || !(sinceMs < Date.now()) || !(sinceMs < end)
+    || end - sinceMs > STAFF_MAX_DAYS * 86400000 || Date.now() - sinceMs > STAFF_MAX_LOOKBACK_DAYS * 86400000) {
+    throw new Error(`Bad period: up to ${STAFF_MAX_DAYS} days, starting no more than ${STAFF_MAX_LOOKBACK_DAYS} days ago`);
   }
   const names = (Array.isArray(userNames) ? userNames : [])
     .map((n) => (typeof n === 'string' ? n.trim() : ''))
@@ -268,10 +320,11 @@ async function sfStaffEmails(pageUrl, userNames, sinceMs) {
     .slice(0, STAFF_MAX_USERS);
   if (!names.length) throw new Error('No employees');
 
-  const since = new Date(sinceMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const soql = 'SELECT ParentId, Parent.Subject, MessageDate, CreatedBy.Name FROM EmailMessage '
     + `WHERE CreatedBy.Name IN (${names.map((n) => `'${soqlString(n)}'`).join(',')}) `
-    + `AND Incoming = false AND Status = '3' AND ParentId != null AND MessageDate >= ${since} `
+    + `AND Incoming = false AND Status = '3' AND ParentId != null AND MessageDate >= ${iso(sinceMs)} `
+    + (untilMs == null ? '' : `AND MessageDate < ${iso(untilMs)} `)
     + 'ORDER BY MessageDate ASC';
   return (await sfQueryAll(pageUrl, soql))
     .filter((rec) => SF_CASE_ID_RE.test(rec.ParentId || ''))
@@ -850,8 +903,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg && msg.type === 'SF_PENDING_WAIT' && sender.url) {
+    sfPendingWait(sender.url, msg.caseIds).then(
+      (data) => sendResponse({ ok: true, data }),
+      (err) => sendResponse({ ok: false, error: err.message }),
+    );
+    return true;
+  }
+
   if (msg && msg.type === 'SF_STAFF_EMAILS' && sender.url) {
-    sfStaffEmails(sender.url, msg.userNames, msg.sinceMs).then(
+    sfStaffEmails(sender.url, msg.userNames, msg.sinceMs, msg.untilMs).then(
       (data) => sendResponse({ ok: true, data }),
       (err) => sendResponse({ ok: false, error: err.message }),
     );

@@ -162,10 +162,14 @@
   async function fill(modal, mode) {
     XT.usage.track('qcc-quick-verdict', mode);
     try {
-      // Follow up: только статус (вариант, начинающийся с FOLLOW: «FOLLOW UP», «FOLLOW-UP»…); количества не трогаем
-      // и снять галочку «Send message to partner» (форма ставит её сама после выбора FOLLOW-UP)
+      // Follow up: статус (вариант, начинающийся с FOLLOW: «FOLLOW UP», «FOLLOW-UP»…) и Reason — Other;
+      // количества не трогаем; снять галочку «Send message to partner» (форма ставит её сама после выбора FOLLOW-UP)
       if (mode === 'follow') {
         await selectOption(getField(modal, 'Inspection status'), 'FOLLOW');
+        await sleep(150);
+        // Поле Reason появляется после выбора статуса
+        const reason = await waitFor(() => getField(modal, 'Reason'));
+        await selectOption(reason, 'Other', { multiple: true });
         await uncheckSendToPartner(modal);
         return;
       }

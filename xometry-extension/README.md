@@ -52,7 +52,16 @@ in the popup and can be turned on/off individually.
   CM, internal notes, staff notes (collapsed), ▲! for watchlist names, Partner Shipping Block (the job's
   `virtualInspection`: true = the partner cannot ship). The state is always shown; switching needs the separate
   `sf-case-shipping-block` script (off by default), asks to confirm and re-reads ERP afterwards. The background
-  refuses the `UpdateVirtualInspection` mutation unless that script is on (and Pause all is off)
+  refuses the `UpdateVirtualInspection` mutation unless that script is on (and Pause all is off).
+  Under the switch, «Ships to»: Xometry or Customer, from the job REST `shippingDestinations` (`XT.erp.jobShipTo`;
+  a destination named «Xometry» is our warehouse)
+- `src/content/salesforce-std-template.js` + `src/background/std-partners.js` — TEMPORARY «New STD templates»
+  (popup section Temporary): for Standard jobs a mark on SF cases sidebar cards and an «STD tmpl» line on the Case
+  ERP panel — partner on VQC_partner_list (Google Sheet, column partner_id) and an Excel template in the job's
+  Required inspection reports. The sheet is read via `gviz/tq?tqx=out:csv` with the user's Google login
+  (optional host `docs.google.com`, granted in the popup or `grant.html?kind=sheets`), trying `/u/0..4/` accounts;
+  IDs cached 1 h. 3D printing / sheet metal → «n/a». To remove: both files, `importScripts`, the registry entry,
+  the manifest lines, `kind=sheets` in grant.js, the calls in the sidebar and the panel
 - `src/content/salesforce-case-child-case.js` — Child case (for everyone, on by default). Without Salesforce API
   access the form shows «Grant Salesforce access»: the background (`OPEN_SF_GRANT`) opens `src/popup/grant.html` in a
   small window (`chrome.permissions.request` needs a click on an extension page); when the case tab gets focus back,
@@ -103,11 +112,11 @@ in the popup and can be turned on/off individually.
   - `src/popup/partner-rating-ui.js` — shared bits: filter chips, color dots, per-key saver, export file
 - Partners / Customers (popup pages at the bottom of the menu, `page: 'watchlist'` in the registry):
   user lists `[{ text, note, color }]` in `chrome.storage.sync` (`xt:watchlist:partners|customers`, in the backup).
-  ERP sidebar cards whose partner company (or customer company / contact / email) contains an entry's text get a ▲! sign
+  SF cases sidebar cards whose partner company (or customer company / contact / email) contains an entry's text get a ▲! sign
   - `src/common/watchlist.js` — storage and matching (case and punctuation ignored); `src/popup/watchlist-editor.js` — editor
 - Admin mode (`XT.prefs.adminMode`): scripts or sites with `admin: true` are hidden in the popup and not started.
   Unlock: 5 clicks on the version in the popup footer + password (SHA-256 in `popup.js`); turn off in Settings
-- Case timeline (admin, `src/common/sf-case-history.js`): on ERP sidebar cards — when the case was first taken by a person,
+- Case timeline (admin, `src/common/sf-case-history.js`): on SF cases sidebar cards — when the case was first taken by a person,
   when it went to Pending, time spent vs. the norm (7 min per part + 3 min, rounded up to 10). Reads `CaseHistory`
   via the Salesforce REST API with the `sid` cookie of `<org>.my.salesforce.com` (optional `cookies` +
   `*.my.salesforce.com` permissions, requested from the popup)

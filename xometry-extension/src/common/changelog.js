@@ -6,6 +6,16 @@
   const XT = (globalThis.XT = globalThis.XT || {});
 
   XT.changelog = [
+    ['1.2.3', [
+      ['New Temporary section. First tool: New STD templates — a mark on Standard case cards: must the partner use '
+        + 'the Xometry report template and is it already in ERP.', 'sf-std-template'],
+      ['SF cases sidebar: a purple corner on the card when a Pending case has had no reply for 2 hours, red after 4 '
+        + '(hours in the SF cases sidebar settings).', 'pending-wait'],
+      ['ERP sidebar is now called SF cases sidebar. Same tool, your settings are kept.', 'sf-erp-sidebar'],
+      ['Quick verdict: Follow up also sets Reason to Other.', 'qcc-quick-verdict'],
+      ['Case ERP panel: "Ships to" under Partner Shipping Block — Xometry or straight to the Customer.',
+        'sf-case-shipping-block'],
+    ]],
     ['1.2.2', [
       ['Child case: send the case to the CM or to the PSM - Tier1 queue in one click (Send to: under Owner).',
         'sf-child-case'],
@@ -47,7 +57,7 @@
       ['Shipping block toggle: switch the Partner Shipping Block right from the Case.', 'sf-case-shipping-block'],
       ['Text highlighter: rules can be limited to case lists or to an open Case.', 'text-highlighter'],
     ]],
-    ['0.7.1', [['Faster: less work on Salesforce pages, repeated ERP requests are merged. ERP sidebar More shows the CM.',
+    ['0.7.1', [['Faster: less work on Salesforce pages, repeated ERP requests are merged. SF cases sidebar More shows the CM.',
       'sf-erp-sidebar']]],
     ['0.7.0', [['Case ERP panel: customer, partner, CM and notes under the Case header.', 'sf-case-info-panel']]],
     ['0.6.0', [
@@ -62,7 +72,7 @@
     ]],
     ['0.4.0', [['Settings: pause all, ITAR user, ERP and cache, backup, storage, about.', 'settings']]],
     ['0.3.0', [['Your own quick text buttons; QC Center quick verdict.', 'sf-case-quick-text']]],
-    ['0.2.0', [['ERP sidebar, Open in ERP button, text highlighter, auto refresh.', 'sf-erp-sidebar']]],
+    ['0.2.0', [['SF cases sidebar, Open in ERP button, text highlighter, auto refresh.', 'sf-erp-sidebar']]],
   ];
 
   // Сравнение версий '1.2.0' > '1.0.3'

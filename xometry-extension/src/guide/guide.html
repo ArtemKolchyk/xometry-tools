@@ -92,7 +92,7 @@
           <h3 class="group">Case list</h3>
 
           <article id="sf-erp-sidebar" data-script="sf-erp-sidebar">
-            <h3>ERP sidebar</h3>
+            <h3>SF cases sidebar</h3>
             <p>An ERP card next to each case in the queue: inspection type, part IDs and more. <b>More</b> on a card shows
               the customer, contact and CM.</p>
             <ul>
@@ -102,6 +102,23 @@
                 shows on hover.</li>
               <li>Data is cached for a while. <b>Refresh all</b> in the tool's settings reloads every card.</li>
             </ul>
+            <h4 id="pending-wait">Pending without reply</h4>
+            <p>Shows which cases have been waiting for an answer too long: you wrote to the partner or customer, the
+              case went to <b>Pending</b> — and nobody has replied yet.</p>
+            <ul>
+              <li><b style="color:#7f3fd9">◤ Purple triangle</b> in the top left corner of the card — no reply for more
+                than <b>2 hours</b>.</li>
+              <li><b style="color:#ea001e">◤ Red triangle</b> — more than <b>4 hours</b>.</li>
+              <li>The stripe on the left of the card takes the same color, like a small flag. Standard / Non-std is still
+                shown by the card's background.</li>
+              <li>Hover over the card or the corner to see how long and since when.</li>
+            </ul>
+            <p>The time counts from <b>our last email in the case</b> or its <b>last change to Pending</b>, whichever is
+              later — so a follow-up email starts the count again. When the reply comes and the case leaves Pending, the
+              corner disappears (within 5 minutes or on the next page refresh).</p>
+            <p>In the SF cases sidebar settings (popup → Salesforce → SF cases sidebar) you can turn the corners off or change the
+              hours. They are calendar hours: in the morning, cases that waited overnight will be red.</p>
+            <p class="needs">The corners need Salesforce API access; the cards themselves work without it.</p>
             <figure class="shot" data-shot="erp-sidebar" data-todo="Case list with ERP cards next to cases"></figure>
           </article>
 
@@ -155,14 +172,15 @@
 
           <article id="sf-case-timeline" data-script="sf-case-timeline" data-admin>
             <h3>Case timeline <span class="chip">admin</span></h3>
-            <p>On ERP sidebar cards: when a colleague took the case, when it went to Pending and the time in between.
-              ⏳ — still in work. Needs Salesforce API access and the ERP sidebar.</p>
+            <p>On SF cases sidebar cards: when a colleague took the case, when it went to Pending and the time in between.
+              ⏳ — still in work. Needs Salesforce API access and the SF cases sidebar.</p>
           </article>
 
           <article id="sf-staff-stats" data-script="sf-staff-stats" data-admin>
             <h3>Staff stats <span class="chip">admin</span></h3>
             <p>A table next to Queue summary, one row per employee: cases with an email sent, parts, average time per
-              part and emails sent. Periods: current shift, 7 days, this month.</p>
+              part and emails sent. Periods: current shift, 7 days, this month, or <b>Custom…</b> — pick your own dates
+              (from–to, both included, up to 93 days) in the fields that appear next to the list.</p>
           </article>
 
           <h3 class="group">Case page</h3>
@@ -317,7 +335,11 @@ Thanks</pre>
           <article id="sf-case-shipping-block" data-script="sf-case-shipping-block">
             <h3>Shipping block toggle <span class="chip">off by default</span></h3>
             <p>A switch on the Case ERP panel for the job's <b>Partner Shipping Block</b>. <b>On</b> — the partner cannot
-              ship to the customer; <b>Off</b> — can. It changes ERP, so every switch asks to confirm.</p>
+              ship; <b>Off</b> — can. It changes ERP, so every switch asks to confirm.</p>
+            <p>Under the switch, <b>Ships to</b> shows where the partner sends the parts, from the job in ERP:
+              <b style="color:#0176d3">Xometry</b> (our warehouse first) or <b style="color:#dd7a01">Customer</b>
+              (straight to the customer, so after unblocking nobody at Xometry sees the parts). Hover it for the address.
+              You see this line even when Shipping block toggle is turned off in the popup.</p>
           </article>
 
           <article id="sf-case-cc-check" data-script="sf-case-cc-check">
@@ -391,12 +413,44 @@ Thanks</pre>
             <p>Three buttons in the <b>Submit Verdict</b> dialog:</p>
             <ul>
               <li><b>Accept All</b> — fills status, reason and quantities for acceptance;</li>
-              <li><b>Follow up</b> — sets the status only and unchecks <b>Send message to partner</b>;</li>
+              <li><b>Follow up</b> — sets the status, Reason <b>Other</b>, and unchecks <b>Send message to partner</b>;
+                quantities are not touched;</li>
               <li><b>Reject All</b> — fills status, reason and quantities for rejection.</li>
             </ul>
             <p>The dialog also shows whether the Xometry CofC is stamped. Submit with ACCEPT and no stamp asks to
               confirm. Always check the filled fields before Submit.</p>
             <figure class="shot" data-shot="quick-verdict" data-todo="Submit Verdict dialog with Accept All / Follow up / Reject All"></figure>
+          </article>
+        </section>
+
+        <!-- ================= Temporary ================= -->
+        <section id="temporary" class="site">
+          <h2>Temporary</h2>
+          <p class="muted">Tools for a short-term process. They are removed when the process settles.</p>
+
+          <article id="sf-std-template" data-script="sf-std-template">
+            <h3>New STD templates</h3>
+            <p>For <b>Standard</b> cases (green cards), a mark on the <a href="#sf-erp-sidebar">SF cases sidebar</a>
+              card says whether the partner must use the Xometry report template — you see it right in the queue:</p>
+            <ul>
+              <li><b style="color:#2e844a">Tmpl ✓</b> — the partner is on VQC_partner_list and the template is in the
+                job's files in ERP: ask the partner to use it.</li>
+              <li><b style="color:#ba0517">Tmpl ✗</b> — the partner is on the list, but the template has not been
+                created yet (it is created when the partner accepts the job). Don't ask the partner to use it yet.</li>
+              <li><b style="color:#706e6b">Tmpl opt</b> — the partner is not on the list: the template is optional,
+                even if it is in ERP.</li>
+              <li><b style="color:#706e6b">Tmpl n/a</b> — 3D printing or sheet metal job: they don't use the template.</li>
+              <li>No mark — Non-std case.</li>
+            </ul>
+            <p><b>First time:</b> the cards show <b style="color:#ba0517">Tmpl 🔑</b>. The partner list is read with
+              your own Google login, so Chrome asks once: click the mark → <b>Allow Google Sheets access</b>. You must
+              be logged in to Google with the Xometry account that has access to VQC_partner_list (a personal Google
+              account in the same browser is fine: the right one is found). The same button is in the popup:
+              Temporary → New STD templates.</p>
+            <p>Hover the mark for the partner ID and the template file name. The same info is on the
+              <a href="#sf-case-info-panel">Case ERP panel</a> as the <b>STD tmpl</b> line.</p>
+            <p>The partner list is read from the VQC_partner_list Google Sheet about once an hour, so a partner added to
+              the sheet shows up within about an hour. Press ↻ on the Case ERP panel to re-read it now.</p>
           </article>
         </section>
 
@@ -430,7 +484,7 @@ Thanks</pre>
           <h2>Partners and Customers lists</h2>
           <p>Your own lists of companies with a note and a color (bottom of the popup menu).</p>
           <ul>
-            <li>Matching ERP sidebar cards and the Case ERP panel get a <b>▲!</b> sign; the note shows on hover.</li>
+            <li>Matching SF cases sidebar cards and the Case ERP panel get a <b>▲!</b> sign; the note shows on hover.</li>
             <li>Partners are compared with the partner company; customers — with the company, contact name and email.</li>
             <li>"Acme" also matches "ACME, Inc.".</li>
           </ul>
@@ -441,7 +495,7 @@ Thanks</pre>
           <h2>Settings</h2>
           <ul>
             <li><b>Pause all scripts</b> — turns every tool off for a while; your switches are kept.</li>
-            <li><b>ITAR user</b> — the ERP sidebar also shows ITAR cases. Turn on only if you are authorized to work
+            <li><b>ITAR user</b> — the SF cases sidebar also shows ITAR cases. Turn on only if you are authorized to work
               with ITAR data.</li>
             <li><b>Usage stats</b> — once an hour sends which tools are on, how often their buttons are used, the
               extension version and your Salesforce name. No cases, parts, partners, customers or texts. Helps to see

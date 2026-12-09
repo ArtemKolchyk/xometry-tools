@@ -49,11 +49,19 @@
       matches: ['https://www.xometry.com/erp/*'],
       stub: true,
     },
+    // Временные скрипты (под разовые процессы): сами работают на своих сайтах (manifest), здесь — только
+    // отдельный пункт меню popup, чтобы их было легко найти и потом убрать
+    {
+      id: 'temporary',
+      name: 'Temporary',
+      host: 'Short-term tools: removed when no longer needed',
+      matches: [],
+    },
     // page — не сайт, а страница popup (списки Partners / Customers, src/popup/watchlist-editor.js); внизу меню
     {
       id: 'partners',
       name: 'Partners',
-      host: 'Marked on ERP sidebar cards',
+      host: 'Marked on SF cases sidebar cards',
       page: 'watchlist',
       kind: 'partners',
       matches: [],
@@ -61,7 +69,7 @@
     {
       id: 'customers',
       name: 'Customers',
-      host: 'Marked on ERP sidebar cards',
+      host: 'Marked on SF cases sidebar cards',
       page: 'watchlist',
       kind: 'customers',
       matches: [],
@@ -95,9 +103,17 @@
       id: 'sf-erp-sidebar',
       site: 'sf-queue',
       group: 'case-list',
-      name: 'ERP sidebar',
-      description: 'ERP info cards next to each case in the queue: inspection type, part IDs. ITAR cases: see Settings.',
+      name: 'SF cases sidebar',
+      description: 'ERP info cards next to each case in the queue: inspection type, part IDs. ITAR cases: see Settings. '
+        + 'A Pending case with no reply gets a colored corner: purple after 2 hours, red after 4 (needs Salesforce '
+        + 'API access).',
       cachePrefix: 'erpjob6:',
+      editor: 'erp-sidebar',
+      // pendingWait — уголок на карточке кейса в Pending без ответа: warnHours — оранжевый, alertHours — красный
+      options: { pendingWait: true, warnHours: 2, alertHours: 4 },
+      // Доступ нужен только для уголков Pending без ответа: без него карточки работают как раньше
+      permissions: { permissions: ['cookies'], origins: ['https://*.my.salesforce.com/*'] },
+      permissionsLabel: 'Salesforce API access',
       partnerCachePrefix: 'erpvendor1:',   // статистика партнёра (Jobs completed) по acceptedVendor
       customerCachePrefix: 'erpcustomer2:',   // клиент джобы: компания, контакт, email, CM (GraphQL)
       actions: [
@@ -141,8 +157,8 @@
       site: 'sf-queue',
       group: 'case-list',
       name: 'Case timeline',
-      description: 'On ERP sidebar cards: when a colleague took the case (first owner change to a person), when it went '
-        + 'to Pending, and the time in between. ⏳ — still in work. Works together with the ERP sidebar.',
+      description: 'On SF cases sidebar cards: when a colleague took the case (first owner change to a person), when it went '
+        + 'to Pending, and the time in between. ⏳ — still in work. Works together with the SF cases sidebar.',
       admin: true,
       defaultEnabled: false,
       cachePrefix: 'sfhist1:',
@@ -159,7 +175,8 @@
       name: 'Staff stats',
       description: 'Table to the right of Queue summary, one row per employee: cases with an email they sent, parts in '
         + 'those jobs, average time per part (taken → Pending, as Case timeline) and emails sent. Periods: current '
-        + 'shift of each employee (emails with no break over 6 hours), last 7 days, this month.',
+        + 'shift of each employee (emails with no break over 6 hours), last 7 days, this month, or custom dates '
+        + '(up to 93 days).',
       admin: true,
       defaultEnabled: false,
       // Строки таблицы: имена пользователей Salesforce, как в CreatedBy.Name (не больше 20)
@@ -167,8 +184,9 @@
         'Artem Kolchyk', 'Amy Bailey', 'Aleksandar Ostojić', 'Frank Toutloff', 'Dimitria Thomas',
         'Timothy Hartlove', 'Lindsey Wong', 'Matthew Spoden', 'Yitzhak Ramirez',
       ],
-      // period — day (смена) | week | month (с 1-го числа); collapsed — свёрнута до строки Team
-      options: { period: 'day', collapsed: false },
+      // period — day (смена) | week | month (с 1-го числа) | custom (customFrom…customTo включительно, YYYY-MM-DD);
+      // collapsed — свёрнута до строки Team
+      options: { period: 'day', collapsed: false, customFrom: '', customTo: '' },
       // Ссылка ↗ на плашке: отчёт Salesforce «VQC Cases with emails sent Today» с фильтром по владельцу
       reportId: '00O3u0000078Mp8EAE',
       histCachePrefix: 'staffhist1:',   // caseId → первый цикл кейса (взят → Pending), только завершённые
@@ -289,7 +307,7 @@
       site: 'qcc',
       name: 'Quick verdict',
       description: 'Accept All / Follow up / Reject All buttons in the Submit Verdict dialog: fill status, reason and '
-        + 'quantities (Follow up — status only). '
+        + 'quantities (Follow up — status and reason Other, quantities untouched). '
         + 'Shows whether the Xometry CofC is stamped; Submit with ACCEPT and no stamp asks to confirm.',
     },
     {
@@ -298,6 +316,17 @@
       name: 'Part info bar',
       description: 'Bar in the dark page header: part number with a Copy button, and the Xometry documents for the '
         + 'partner from ERP — ballooned drawing and report template (Formal Inspection). Click to open.',
+    },
+    {
+      id: 'sf-std-template',
+      site: 'temporary',
+      name: 'New STD templates',
+      description: 'Salesforce, Standard cases: a mark on the SF cases sidebar card — Tmpl ✓ (partner on '
+        + 'VQC_partner_list, template in ERP), Tmpl ✗ (on the list, no template yet), Tmpl opt (not on the list), '
+        + 'Tmpl n/a (3D printing / sheet metal). Same info on the Case ERP panel. '
+        + 'Reads VQC_partner_list with your Google login: needs Google Sheets access.',
+      permissions: { origins: ['https://docs.google.com/*'] },
+      permissionsLabel: 'Google Sheets access',
     },
     {
       id: 'erp-placeholder',

@@ -75,7 +75,7 @@ function erpCard() {
   }
 
   refresh();
-  return settingsCard('ERP', 'Login status and the ERP sidebar cache (job data, kept up to 7 days).', [
+  return settingsCard('ERP', 'Login status and the SF cases sidebar cache (job data, kept up to 7 days).', [
     status,
     el('div', { className: 'script-actions' }, [
       settingsButton('Log in to ERP', () => chrome.tabs.create({ url: ERP_LOGIN_URL })),
@@ -209,9 +209,9 @@ const ABOUT_TEXT = 'Helper tools for the Xometry VQC team in Salesforce and QC C
 
 // Короткие подсказки: то, что не видно из интерфейса
 const QUICK_TIPS = [
-  ['ERP sidebar', 'stay logged in to ERP in this browser, or the cards stay empty.'],
+  ['SF cases sidebar', 'stay logged in to ERP in this browser, or the cards stay empty.'],
   ['Partner rating', 'right-click a contact name → Partner rating. Kept only on this computer: export it now and then.'],
-  ['Partners / Customers', 'add a company with a note: its ERP sidebar cards get a ▲! sign; "Acme" also matches "ACME, Inc.".'],
+  ['Partners / Customers', 'add a company with a note: its SF cases sidebar cards get a ▲! sign; "Acme" also matches "ACME, Inc.".'],
   ['Text highlighter', 'several texts per rule, comma-separated; the upper rule wins on overlap.'],
   ['Case quick text', 'Arrange on page lets you drag buttons to other places on a Case.'],
   ['Auto refresh', 'waits after your clicks and key presses; never reloads while a field or an email has text.'],
@@ -241,7 +241,7 @@ function renderSettingsPage(prefs, onChange) {
     prefCard(prefs, 'paused', 'Pause all scripts',
       'Temporarily turns off every script on all sites. Your per-script switches are kept.', onChange),
     prefCard(prefs, 'itarUser', 'ITAR user',
-      'Off: ERP sidebar skips ITAR cases (Primary ITAR Field checked). Turn on only if you are authorized to work with ITAR data.', onChange),
+      'Off: SF cases sidebar skips ITAR cases (Primary ITAR Field checked). Turn on only if you are authorized to work with ITAR data.', onChange),
     prefCard(prefs, 'usageStats', 'Usage stats',
       'Once an hour sends which scripts are on, the extension version and your Salesforce name — to help improve '
       + 'the tools. No cases, parts, partners, customers or texts.', onChange),
