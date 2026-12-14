@@ -21,6 +21,14 @@ const KINDS = {
     button: 'Allow Google Sheets access',
     refused: 'Not granted. The STD template marks will not work.',
   },
+  // ВРЕМЕННО: кнопка Save for test в Document check (QCC)
+  downloads: {
+    access: { permissions: ['downloads'] },
+    title: 'Save files',
+    text: 'Save for test puts the job and its documents into Downloads\\xometry-testing. Chrome asks you to allow it once.',
+    button: 'Allow saving files',
+    refused: 'Not granted. Save for test will not work.',
+  },
 };
 const kind = KINDS[new URLSearchParams(location.search).get('kind')] || KINDS.sf;
 
@@ -34,7 +42,7 @@ btn.textContent = kind.button;
 function done() {
   btn.disabled = true;
   status.className = 'ok';
-  status.textContent = 'Access granted. This window will close — go back to Salesforce.';
+  status.textContent = 'Access granted. This window will close — go back to the page.';
   setTimeout(() => window.close(), 1200);
 }
 

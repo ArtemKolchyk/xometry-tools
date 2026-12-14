@@ -230,8 +230,9 @@
 
     // CM — в верхней строке, после номера заказа; справа — Partner Shipping Block и кнопка Child case
     const cc = childCase();
-    return `<div style="display:flex;gap:12px;align-items:stretch">
-      <div style="min-width:0;flex:1 1 auto">${head}
+    // Узкий экран: правые блоки (Shipping Block, Child case) переносятся под основную колонку, а не сжимают её
+    return `<div style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:stretch">
+      <div style="min-width:0;flex:1 1 300px">${head}
       <div style="${ROW}"><span style="${LABEL}">Customer</span>${customerSign}${customer}</div>
       <div style="${ROW}"><span style="${LABEL}">Partner</span>${partnerSign}${partner}</div>
       ${XT.stdTemplate ? XT.stdTemplate.rowHtml(jobId) : ''}

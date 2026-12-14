@@ -4,7 +4,7 @@
 
 // Реестр скриптов (значения по умолчанию переключателей) и статистика включённых скриптов
 importScripts('/src/common/registry.js', '/src/background/usage-stats.js', '/src/background/new-case-alert.js',
-  '/src/background/std-partners.js');
+  '/src/background/std-partners.js', '/src/background/ai-doc-check.js');
 
 const ERP_API_ORIGINS = ['https://api.xometry.com/', 'https://www.xometry.com/api/'];
 const OPEN_TAB_ORIGINS = ['https://www.xometry.com/'];
@@ -78,6 +78,96 @@ function memoized(key, fresh, fn) {
 }
 
 const erpGet = (url, fresh) => memoized(`GET ${url}`, fresh, () => erpFetch(url));
+
+// Файл из ERP целиком: { base64, type, size }. Не больше FILE_MAX_BYTES (сертификаты и CofC — десятки–сотни КБ)
+const FILE_MAX_BYTES = 25 * 1024 * 1024;
+async function erpFile(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let r;
+  try {
+    r = await fetch(url, { credentials: 'include', signal: controller.signal });
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? 'File request timed out' : `File request failed (network or CORS): ${e.message}`);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (r.status === 401 || r.status === 403) throw new Error(`Not authorized in ERP (${r.status}): log in to ERP in this browser`);
+  if (r.status !== 200) throw new Error(`ERP file responded with ${r.status}`);
+  const buf = new Uint8Array(await r.arrayBuffer());
+  if (buf.length > FILE_MAX_BYTES) throw new Error('File is too large');
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return { base64: btoa(bin), type: r.headers.get('content-type') || '', size: buf.length };
+}
+
+// ---------------- ВРЕМЕННО: Save for test (Document check в QCC) ----------------
+// msg: { folder, texts: [{ name, content }], files: [{ name, url }] } → Загрузки\xometry-testing\<folder>\…
+// Нет разрешения downloads — открываем окно выдачи (grant.html?kind=downloads) и отвечаем { needGrant: true }.
+const DOWNLOADS_ACCESS = { permissions: ['downloads'] };
+const safeName = (s, max = 120) => String(s || '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, max) || 'file';
+const utf8Base64 = (text) => {
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
+async function saveForTest(msg) {
+  if (!(await chrome.permissions.contains(DOWNLOADS_ACCESS))) {
+    await chrome.windows.create({ url: chrome.runtime.getURL('src/popup/grant.html?kind=downloads'), type: 'popup', width: 440, height: 260 });
+    return { needGrant: true };
+  }
+  const dir = `xometry-testing/${safeName(msg.folder, 60)}`;
+  const save = (name, dataUrl) => chrome.downloads.download({
+    url: dataUrl, filename: `${dir}/${safeName(name)}`, conflictAction: 'uniquify', saveAs: false,
+  });
+  const saved = [];
+  const failed = [];
+  for (const t of msg.texts || []) {
+    await save(t.name, `data:application/json;base64,${utf8Base64(String(t.content || ''))}`);
+    saved.push(t.name);
+  }
+  // Файлы, которые страница скачала сама (PO заказчика: подписанные ссылки на чужом домене) — только PDF
+  for (const b of msg.blobs || []) {
+    if (typeof b.base64 !== 'string' || !/^[A-Za-z0-9+/=]+$/.test(b.base64)) { failed.push(`${b.name}: bad data`); continue; }
+    await save(b.name, `data:application/pdf;base64,${b.base64}`);
+    saved.push(b.name);
+  }
+  const allowed = [...ERP_API_ORIGINS, 'https://us-files.xometry.com/'];
+  for (const f of msg.files || []) {
+    try {
+      if (typeof f.url !== 'string' || !allowed.some((o) => f.url.startsWith(o))) throw new Error('URL is not allowed');
+      const file = await memoized(`FILE ${f.url}`, false, () => erpFile(f.url));
+      await save(f.name, `data:${file.type || 'application/octet-stream'};base64,${file.base64}`);
+      saved.push(f.name);
+    } catch (e) {
+      failed.push(`${f.name}: ${e.message}`);
+    }
+  }
+  return { dir, saved, failed };
+}
+
+// ---------------- AI-проверка документов (QCC) ----------------
+// Файлы детали скачиваем здесь (ERP с cookies пользователя); PO заказчика страница присылает сама (base64).
+const AI_SCRIPT = 'qcc-cofc-check';
+const aiRuns = new Map();   // `${job}|${part}|${model}` → promise: повторный клик не запускает второй запрос
+async function aiDocMessage(msg) {
+  if (!(await scriptEnabled(AI_SCRIPT, { admin: true }))) throw new Error('Document check: turn on admin mode and the script in the popup');
+  const pkg = msg.pkg || {};
+  if (!/^J[0-9A-Z]{6,8}$/.test(pkg.job || '') || !/^[0-9A-Z]{6,8}$/.test(pkg.part || '')) throw new Error('Bad job or part');
+  if (msg.type === 'AI_DOC_CACHED') return XT.aiDocCheck.cached(pkg.job, pkg.part);
+  const runKey = `${pkg.job}|${pkg.part}|${msg.model}`;
+  if (aiRuns.has(runKey)) return aiRuns.get(runKey);
+  const allowed = [...ERP_API_ORIGINS, 'https://us-files.xometry.com/'];
+  const loadUrl = (url) => {
+    if (typeof url !== 'string' || !allowed.some((o) => url.startsWith(o))) return Promise.reject(new Error('URL is not allowed'));
+    return memoized(`FILE ${url}`, false, () => erpFile(url));
+  };
+  const p = XT.aiDocCheck.run(pkg, msg.model || 'haiku', loadUrl).finally(() => aiRuns.delete(runKey));
+  aiRuns.set(runKey, p);
+  p.then(() => usageCount(AI_SCRIPT, `ai-${msg.model || 'haiku'}`)).catch(() => {});
+  return p;
+}
 
 // ---------------- ERP GraphQL (плашка на странице кейса) ----------------
 // Страница передаёт только имя операции, ID и (для записи) значение; сами query живут здесь,
@@ -334,6 +424,55 @@ async function sfStaffEmails(pageUrl, userNames, sinceMs, untilMs) {
       by: (rec.CreatedBy && rec.CreatedBy.Name) || '',
       time: rec.MessageDate,
     }));
+}
+
+// ---------------- Salesforce API: VQC Status кейсов Material Verification (QCC Document check) ----------------
+// QCC открыт не на домене Salesforce, поэтому org берём из cookie sid на *.my.salesforce.com (не sandbox, если есть).
+// Поле VQC Status ищем по подписи в describe Case (API-имя заранее неизвестно), кешируем на время.
+// → { lightning: 'https://<org>.lightning.force.com', cases: { <CaseNumber>: { vqcStatus, status, owner } } }
+const SF_ORG_HOST_RE = /^\.?([a-z0-9-]+(?:\.sandbox)?)\.my\.salesforce\.com$/i;
+const SF_CASE_NUMBER_RE = /^\d{5,10}$/;
+const SF_VQC_LABEL_RE = /^\s*VQC\s*Status\s*$/i;
+let vqcFieldCache = null;   // { origin, time, promise }
+
+async function sfSessionAnyOrg() {
+  const noAccess = 'No Salesforce API access: grant it in the popup (Salesforce → Salesforce API access)';
+  if (!chrome.cookies) throw new Error(noAccess);
+  const all = await chrome.cookies.getAll({ name: 'sid' }).catch(() => []);
+  const orgs = all.map((c) => SF_ORG_HOST_RE.exec(c.domain) && { host: SF_ORG_HOST_RE.exec(c.domain)[1], c }).filter(Boolean);
+  const pick = orgs.find((o) => !/\.sandbox$/i.test(o.host)) || orgs[0];
+  if (!pick) throw new Error(`${noAccess}, or log in to Salesforce`);
+  return { apiOrigin: `https://${pick.host}.my.salesforce.com`, token: pick.c.value };
+}
+
+function sfVqcStatusField(session) {
+  const c = vqcFieldCache;
+  if (c && c.origin === session.apiOrigin && Date.now() - c.time < CASE_META_TTL_MS) return c.promise;
+  const promise = sfFetch(session, '/sobjects/Case/describe').then((d) => {
+    const f = d.fields.find((x) => SF_VQC_LABEL_RE.test(String(x.label)))
+      || d.fields.find((x) => /vqc/i.test(String(x.label)) && /status/i.test(String(x.label)));
+    return f && /^\w+$/.test(f.name) ? f.name : null;
+  });
+  vqcFieldCache = { origin: session.apiOrigin, time: Date.now(), promise };
+  promise.catch(() => { if (vqcFieldCache && vqcFieldCache.promise === promise) vqcFieldCache = null; });
+  return promise;
+}
+
+async function sfMvStatus(caseNumbers) {
+  const nums = (Array.isArray(caseNumbers) ? caseNumbers : []).filter((n) => SF_CASE_NUMBER_RE.test(n)).slice(0, 50);
+  if (!nums.length) return { lightning: '', cases: {} };
+  const session = await sfSessionAnyOrg();
+  const lightning = session.apiOrigin.replace('.my.salesforce.com', '.lightning.force.com');
+  const field = await sfVqcStatusField(session);
+  if (!field) throw new Error('VQC Status field not found on Case');
+  const recs = await sfQuery(session, `SELECT CaseNumber, Status, Owner.Name, ${field} FROM Case `
+    + `WHERE CaseNumber IN (${nums.map((n) => `'${n}'`).join(',')})`);
+  const cases = {};
+  recs.forEach((r) => {
+    cases[r.CaseNumber] = { vqcStatus: r[field] == null ? '' : String(r[field]), status: r.Status || '',
+      owner: (r.Owner && r.Owner.Name) || '' };
+  });
+  return { lightning, cases };
 }
 
 // ---------------- Salesforce API: child case (Case ERP panel, скрипт sf-child-case) ----------------
@@ -911,6 +1050,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  // VQC Status кейсов Material Verification — только из QCC (xometry.com)
+  if (msg && msg.type === 'SF_MV_STATUS' && /^https:\/\/[^/]*xometry\.com\//.test(sender.url || '')) {
+    sfMvStatus(msg.caseNumbers).then(
+      (data) => sendResponse({ ok: true, data }),
+      (err) => sendResponse({ ok: false, error: err.message }),
+    );
+    return true;
+  }
+
   if (msg && msg.type === 'SF_STAFF_EMAILS' && sender.url) {
     sfStaffEmails(sender.url, msg.userNames, msg.sinceMs, msg.untilMs).then(
       (data) => sendResponse({ ok: true, data }),
@@ -980,6 +1128,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  // AI-проверка документов (Document check в QCC, админский раздел Documents): см. ai-doc-check.js
+  if (msg && (msg.type === 'AI_DOC_CHECK' || msg.type === 'AI_DOC_CACHED')
+    && /^https:\/\/[^/]*xometry\.com\//.test(sender.url || '')) {
+    aiDocMessage(msg).then(
+      (data) => sendResponse({ ok: true, data }),
+      (err) => sendResponse({ ok: false, error: err.message }),
+    );
+    return true;
+  }
+
+  // ВРЕМЕННО (тест ИИ-проверки документов): кнопка «Save for test» в Document check (QCC) сохраняет джобу
+  // и документы партнёра в Загрузки\xometry-testing\<папка>\. Разрешение downloads — необязательное, по кнопке.
+  if (msg && msg.type === 'SAVE_FOR_TEST' && sender.url && /^https:\/\/[^/]*xometry\.com\//.test(sender.url)) {
+    saveForTest(msg).then(
+      (data) => sendResponse({ ok: true, data }),
+      (err) => sendResponse({ ok: false, error: err.message }),
+    );
+    return true;
+  }
+
   if (!msg || typeof msg.url !== 'string') return false;
 
   if (msg.type === 'ERP_GET') {
@@ -992,6 +1160,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       (err) => sendResponse({ ok: false, error: err.message }),
     );
     return true;   // ответ асинхронный
+  }
+
+  // Файл из ERP (PDF для CofC check в QCC): с cookies пользователя, ответ — base64
+  if (msg.type === 'ERP_FILE') {
+    if (![...ERP_API_ORIGINS, 'https://us-files.xometry.com/'].some((o) => msg.url.startsWith(o))) {
+      sendResponse({ ok: false, error: 'URL is not allowed' });
+      return false;
+    }
+    memoized(`FILE ${msg.url}`, !!msg.fresh, () => erpFile(msg.url)).then(
+      (data) => sendResponse({ ok: true, data }),
+      (err) => sendResponse({ ok: false, error: err.message }),
+    );
+    return true;
   }
 
   if (msg.type === 'OPEN_TAB') {

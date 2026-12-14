@@ -243,6 +243,7 @@ function renderScriptDetail(site, script) {
   if (script.editor === 'new-case') card.append(renderNewCaseEditor(script.id));
   if (script.editor === 'child-case') card.append(renderChildCaseEditor(script.id));
   if (script.editor === 'erp-sidebar') card.append(renderErpSidebarEditor(script.id));
+  if (script.editor === 'ai-key') card.append(renderAiKeyEditor());
   if (script.permissions) card.append(renderPermissions(script));
 
   if (script.actions && script.actions.length) {

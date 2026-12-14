@@ -49,6 +49,15 @@
       matches: ['https://www.xometry.com/erp/*'],
       stub: true,
     },
+    // Автоматическая проверка документов партнёра (CofC, сертификаты, отчёты…): сами работают на своих сайтах
+    // (manifest), здесь — отдельный пункт меню popup. Пока только в админском режиме
+    {
+      id: 'documents',
+      name: 'Documents',
+      host: 'Automated checks of partner documents',
+      matches: [],
+      admin: true,
+    },
     // Временные скрипты (под разовые процессы): сами работают на своих сайтах (manifest), здесь — только
     // отдельный пункт меню popup, чтобы их было легко найти и потом убрать
     {
@@ -316,6 +325,20 @@
       name: 'Part info bar',
       description: 'Bar in the dark page header: part number with a Copy button, and the Xometry documents for the '
         + 'partner from ERP — ballooned drawing and report template (Formal Inspection). Click to open.',
+    },
+    {
+      id: 'qcc-cofc-check',
+      site: 'documents',
+      name: 'Document check',
+      description: 'QC Center, card on a part page (drag to move, resize from the corner), a tab for each document '
+        + 'the part requires (Material Cert, Traceability, CofC, Report…). CofC: checked against the customer PO '
+        + '(PO number and line), the ERP job and the template Xometry issued — part number, revision, quantity, '
+        + 'material, finish, name, date, signature — and its Material Lot # is looked for in the material cert. '
+        + 'Material Cert: text or scan, material. Report: Excel template, part in the file name. Scans: check manually. '
+        + '🤖 AI (needs an Anthropic API key below): Claude reads the drawing, customer PO, Xometry PO and ERP, then '
+        + 'checks Material Cert, Traceability, Finish Cert and CofC — verdict, reasons and key data on those tabs. Haiku by '
+        + 'default, re-check with Sonnet / Opus. Skipped for material when a Material Verification case is VQC Pass.',
+      editor: 'ai-key',
     },
     {
       id: 'sf-std-template',

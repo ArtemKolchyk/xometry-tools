@@ -581,11 +581,13 @@
   }
 
   function renderCard(row) {
-    const { card, main, toggle, details, corner } = getCard(row.key);
+    const c = getCard(row.key);
+    const { card, main, toggle, details, corner } = c;
     const entry = cacheGet(row.jobId);
     const st = state.get(row.jobId);
     let color = COLORS.neutral;
     let html;
+    let shortHtml = null;   // та же карточка короче — если полная не помещается (узкий экран)
     let title = '';
     let summary = null;
 
@@ -597,14 +599,19 @@
       summary = entry.summary;
       color = summary.allStd ? COLORS.std : COLORS.nonstd;
       const n = summary.partCount;
-      html = `<b>${summary.allStd ? 'Standard' : 'Non-std'}</b><span>${n} part ID${n === 1 ? '' : 's'}</span>`;
-      if (XT.stdTemplate) {
-        // Кеш до появления скрипта — без данных о шаблоне: перечитываем джобу один раз
-        if (!('std' in summary) && XT.stdTemplate.isOn() && !(st && st.status)) enqueue(row.jobId, true);
-        html += XT.stdTemplate.badgeHtml(summary.std);
+      if (XT.stdTemplate && !('std' in summary) && XT.stdTemplate.isOn() && !(st && st.status)) {
+        enqueue(row.jobId, true);   // кеш до появления скрипта — без данных о шаблоне: перечитываем джобу один раз
       }
-      if (st && st.status === 'loading') html += '<span style="opacity:.6">↻</span>';
-      html += timelineChip(row.caseId, summary.partCount);
+      const body = (short) => {
+        let h = short
+          ? `<b>${summary.allStd ? 'Std' : 'Non-std'}</b><span title="${n} part ID${n === 1 ? '' : 's'}">${n} ID${n === 1 ? '' : 's'}</span>`
+          : `<b>${summary.allStd ? 'Standard' : 'Non-std'}</b><span>${n} part ID${n === 1 ? '' : 's'}</span>`;
+        if (XT.stdTemplate) h += XT.stdTemplate.badgeHtml(summary.std, short);
+        if (st && st.status === 'loading') h += '<span style="opacity:.6">↻</span>';
+        return h + timelineChip(row.caseId, summary.partCount);
+      };
+      html = body(false);
+      shortHtml = body(true);
       const ageMin = Math.round((Date.now() - entry.time) / 60000);
       title = [summary.partner, summary.jobStatus && `Job status: ${summary.jobStatus}`]
         .filter(Boolean).join('\n')
@@ -614,11 +621,12 @@
       title = row.jobId;
     }
     const matches = summary ? watchMatches(summary, row.jobId) : [];
-    if (matches.length) html = watchSign(matches) + html;
-    if (row.itar) html = '<b style="padding:0 4px;border:1px solid currentColor;border-radius:3px">ITAR</b>' + html;
+    let prefix = matches.length ? watchSign(matches) : '';
+    if (row.itar) prefix = '<b style="padding:0 4px;border:1px solid currentColor;border-radius:3px">ITAR</b>' + prefix;
+    html = prefix + html;
+    if (shortHtml) shortHtml = prefix + shortHtml;
 
     Object.assign(card.style, { background: color.bg, borderLeftColor: color.border, color: color.text });
-    setHtml(main, html);
 
     // Pending without reply: уголок и строка в подсказке
     const wait = waitInfo(row.caseId);
@@ -635,6 +643,23 @@
       if (wait && wait.error) title = `Pending without reply: ${wait.error}\n\n${title}`;
     }
     main.title = title;
+
+    // Не помещается полная — короткая и чуть меньше промежутки. Замер — только у видимой карточки
+    // и только когда сменились содержимое, ширина или отступ слева (ширину отслеживает positionCards).
+    const fitKey = `${html}|${card.style.width}|${card.style.paddingLeft}`;
+    c.fitPending = false;
+    if (!shortHtml) { c.fitKey = ''; c.short = false; } else if (c.fitKey === fitKey) {
+      // уже замерено
+    } else if (card.style.display === 'none' || !main.clientWidth) {
+      c.fitPending = true;   // замерим, когда positionCards покажет карточку
+    } else {
+      main.style.gap = '8px';
+      setHtml(main, html);
+      c.short = main.scrollWidth > main.clientWidth + 1;
+      c.fitKey = fitKey;
+    }
+    main.style.gap = c.short ? '5px' : '8px';
+    setHtml(main, c.short ? shortHtml : html);
     main.onclick = (e) => {
       if (e.shiftKey) {
         state.delete(row.jobId);
@@ -702,6 +727,11 @@
         display: 'flex', top: `${r.top + 2}px`, left: `${left}px`,
         width: `${width}px`, height: `${r.height - 4}px`,
       });
+      // Карточку только что показали или сменилась ширина (окно сузили) — перепроверить, помещается ли текст
+      if (c.fitPending || c.fitWidth !== width) {
+        c.fitWidth = width;
+        renderCard(row);
+      }
       if (details.dataset.open) {
         Object.assign(details.style, {
           // Правый край панели совпадает с правым краем карточки

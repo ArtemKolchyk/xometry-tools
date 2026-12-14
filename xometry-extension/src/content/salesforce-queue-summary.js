@@ -31,12 +31,13 @@
   // В ячейке, кроме статуса, бывает скрытый текст Salesforce (кнопка «Edit Status» и т.п.),
   // поэтому ищем название статуса внутри текста, а не сравниваем целиком.
   // label — подпись на плашке: «Res. Received», а не «Response Received», чтобы её не красил Text highlighter.
+  // short — подпись в компактном режиме (узкий экран), полное название — в подсказке
   const STATUSES = [
     { key: 'new', label: 'New', re: /\bnew\b/i },
     { key: 'pending', label: 'Pending', re: /\bpending\b/i },
-    { key: 'response', label: 'Res. Received', title: 'Response Received', re: /\bresponse\s+rec(ei|ie)ved\b/i },
-    { key: 'inspection', label: 'Inspection In Progress', re: /\binspection\s+in\s+progress\b/i },
-    { key: 'management', label: 'Management Review', re: /\bmanagement\s+review\b/i },
+    { key: 'response', label: 'Res. Received', short: 'Res. Rec.', title: 'Response Received', re: /\bresponse\s+rec(ei|ie)ved\b/i },
+    { key: 'inspection', label: 'Inspection In Progress', short: 'Insp. Progress', title: 'Inspection In Progress', re: /\binspection\s+in\s+progress\b/i },
+    { key: 'management', label: 'Management Review', short: 'Mgmt Review', title: 'Management Review', re: /\bmanagement\s+review\b/i },
   ];
 
   // Порядок проверки: самые длинные названия первыми, «New» — последним (короткое слово)
@@ -236,6 +237,13 @@
     ${S} .xt-ctl:focus{outline:none;border-color:#0176d3;box-shadow:0 0 0 1px #0176d3}
     ${S} .xt-hours{width:50px;margin:0 3px;cursor:text;text-align:right}
     ${S} .xt-overdue .xt-cap{margin-bottom:3px}
+    ${S}.xt-compact{font-size:11px;line-height:14px}
+    ${S}.xt-compact .xt-col{padding:4px 8px 5px;column-gap:8px}
+    ${S}.xt-compact .xt-cap{gap:6px;font-size:10px;letter-spacing:.03em}
+    ${S}.xt-compact .xt-cap>span:first-child::before{margin-right:4px}
+    ${S}.xt-compact .xt-total{font-size:12px}
+    ${S}.xt-compact .xt-ctl{font-size:11px;height:19px}
+    ${S}.xt-compact .xt-hours{width:40px;margin:0 2px}
   </style>`;
   const line = (label, value, { title, zero, cls = '' } = {}) =>
     `<span class="xt-l"${title ? ` title="${escapeHtml(title)}"` : ''}>${escapeHtml(label)}</span>`
@@ -243,7 +251,7 @@
   const caption = (text, right = '', title = '') =>
     `<div class="xt-cap"${title ? ` title="${escapeHtml(title)}"` : ''}><span>${text}</span>${right}</div>`;
 
-  function render(c, total) {
+  function render(c, total, compact) {
     const partial = total && (total.more || total.value > c.rows);
     const totalValue = partial ? `${c.rows} of ${total.value}${total.more ? '+' : ''}` : String(c.rows);
     const totalTitle = partial
@@ -268,7 +276,8 @@
         otherHtml = `<span class="xt-other" title="${escapeHtml(title)}">Other ${sum}</span>`;
       }
       statuses = caption('Status', otherHtml)
-        + STATUSES.map((s) => line(s.label, String(c.status[s.key]), nz(c.status[s.key], { title: s.title }))).join('');
+        + STATUSES.map((s) => line(compact && s.short ? s.short : s.label, String(c.status[s.key]),
+          nz(c.status[s.key], { title: s.title }))).join('');
     }
 
     // Настройки прямо в заголовке столбца: часы и от чего считать
@@ -277,7 +286,8 @@
     const fromSelect = '<select data-xt="from" class="xt-ctl" title="Total in queue: since the case appeared in the '
       + 'VQC queue (Date/Time Opened). From last Pending: since its last Pending status (case history, needs '
       + 'Salesforce API access)">'
-      + FROM_CHOICES.map(([v, label]) => `<option value="${v}"${opts.overdueFrom === v ? ' selected' : ''}>${label}</option>`).join('')
+      + FROM_CHOICES.map(([v, label]) => `<option value="${v}"${opts.overdueFrom === v ? ' selected' : ''}>`
+        + `${compact ? (v === 'pending' ? 'Pending' : 'total') : label}</option>`).join('')
       + '</select>';
     let overdue = caption(
       `Overdue &gt; <input data-xt="hours" class="xt-ctl xt-hours" type="number" min="1" max="${MAX_HOURS}" step="1" `
@@ -306,7 +316,7 @@
         nz(c.overdue.length, { title: skipped.length ? `Not counted: ${skipped.join(', ')}` : '' }))
         + line('Oldest', c.oldest ? formatAge(c.oldest) : '—', { zero: !c.oldest });
       overdue += '<label class="xt-check" title="Color the rows of overdue cases in the list">'
-        + `<input type="checkbox" data-xt="highlight"${highlightOn ? ' checked' : ''}>Highlight rows</label>`;
+        + `<input type="checkbox" data-xt="highlight"${highlightOn ? ' checked' : ''}>${compact ? 'Highlight' : 'Highlight rows'}</label>`;
     }
 
     return STYLE
@@ -399,14 +409,28 @@
   }
 
   let lastHtml = '';
+  // Компактный режим (мелче шрифт, короче подписи) — когда полная плашка не помещается в шапку.
+  // fullWidth — ширина полной плашки при последнем замере: место освободилось — возвращаем полную.
+  let compact = false;
+  let fullWidth = 0;
   function place(header) {
     if (getComputedStyle(header).position === 'static') header.style.position = 'relative';
     if (bar.parentElement !== header) header.appendChild(bar);
     const space = freeSpace(header);
-    if (space.width < MIN_WIDTH) { bar.style.display = 'none'; return; }
+    if (space.width < MIN_WIDTH) { bar.style.display = 'none'; return space; }
     bar.style.display = 'flex';
     bar.style.left = `${Math.round(space.offset)}px`;
     bar.style.maxWidth = `${Math.round(space.width)}px`;
+    return space;
+  }
+
+  function paintBar(counts, header) {
+    const html = render(counts, readTotal(header), compact);
+    if (html === lastHtml || editing()) return false;
+    bar.innerHTML = html;
+    bar.classList.toggle('xt-compact', compact);
+    lastHtml = html;
+    return true;
   }
 
   function tick() {
@@ -418,9 +442,16 @@
 
     const counts = count(table);
     paint(counts.overdue);
-    const html = render(counts, readTotal(header));
-    if (html !== lastHtml && !editing()) { bar.innerHTML = html; lastHtml = html; }
-    place(header);
+    paintBar(counts, header);
+    const space = place(header);
+    if (editing() || bar.style.display === 'none') return;
+    if (!compact) {
+      fullWidth = bar.scrollWidth;
+      if (fullWidth > space.width) { compact = true; paintBar(counts, header); }
+    } else if (fullWidth && fullWidth <= space.width) {
+      compact = false;
+      paintBar(counts, header);
+    }
   }
 
   // ---------------- Запуск ----------------

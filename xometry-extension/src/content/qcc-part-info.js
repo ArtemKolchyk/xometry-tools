@@ -3,7 +3,7 @@
 // Номер детали и Order ID — из текста страницы («PP-382727 / 4B3ECAB», «Order ID 48C88-15099»).
 // Файлы — из ответа ERP api.xometry.com/v2/orders/<Order ID>: списки standard_plus_files, в каждом объекты
 // { original_filename, upload_time, origin, url, type }; имена файлов детали начинаются с «<номер детали>_».
-// Плашка стоит поверх шапки (position: fixed) в промежутке между заголовком и меню Dashboard / Parts / …:
+// Плашка стоит поверх шапки (position: fixed) в промежутке между заголовком и меню Dashboard / Parts / …, прижата влево:
 // разметку шапки не трогаем, а промежуток пересчитываем по положению этих элементов.
 (function () {
   'use strict';
@@ -390,10 +390,7 @@
       top: `${gap.top + (gap.height - height) / 2}px`,
       height: `${height}px`,
     });
-    // По центру промежутка, если плашка уже него
-    const w = bar.offsetWidth;
-    const free = gap.right - gap.left - w;
-    if (free > 0) bar.style.left = `${gap.left + free / 2}px`;
+    // Прижата влево (сразу после заголовка «Quality Control Center»): справа остаётся место до меню
   }
 
   // ---------------- Загрузка ----------------

@@ -105,13 +105,16 @@
         + `Templates are created when the partner accepts the job. Check ERP before emailing the partner.${stale}` };
   }
 
-  // Метка на карточке sidebar: '' — нечего показывать
-  function badgeHtml(info) {
+  // Метка на карточке sidebar: '' — нечего показывать.
+  // short — карточка узкая (маленький экран): «T✓» вместо «Tmpl ✓», полный смысл — в подсказке
+  function badgeHtml(info, short) {
     const v = evaluate(info);
     if (!v || !v.badge) return '';
+    // «Tmpl opt» → «T opt», «Tmpl ✓» → «T✓»
+    const text = short ? v.badge.replace(/^Tmpl (?=[a-z])/i, 'T ').replace(/^Tmpl\s*/, 'T') : v.badge;
     return `<span ${v.level === 'grant' ? 'data-xt-std-grant="1" ' : ''}title="${escapeHtml(v.tip)}" `
-      + `style="flex:none;padding:0 4px;border:1px solid ${v.color};border-radius:3px;`
-      + `color:${v.color};font-weight:700;background:#fff">${escapeHtml(v.badge)}</span>`;
+      + `style="flex:none;padding:0 ${short ? 3 : 4}px;border:1px solid ${v.color};border-radius:3px;`
+      + `color:${v.color};font-weight:700;background:#fff;white-space:nowrap">${escapeHtml(text)}</span>`;
   }
 
   // Клик по «🔑» (на карточке или плашке) — окно с кнопкой разрешения. Ловим раньше карточки,
@@ -153,7 +156,7 @@
     if (!v) return '';
     const grant = v.level === 'grant' ? ' data-xt-std-grant="1"' : '';
     return `<div style="${ROW}${grant ? ';cursor:pointer' : ''}"${grant} title="${escapeHtml(v.tip)}"><span style="${LABEL}">STD tmpl</span>`
-      + `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0">`
+      + `<span style="white-space:normal;word-break:break-word;min-width:0">`   // на узком экране — перенос, а не «…»
       + `<b style="color:${v.color}">${escapeHtml(v.text)}</b>`
       + `${v.extra ? `<span style="color:${COLORS.muted}"> · ${escapeHtml(v.extra)}</span>` : ''}</span></div>`;
   }
