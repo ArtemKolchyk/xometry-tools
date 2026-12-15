@@ -510,7 +510,8 @@ Fill the JSON schema:
     }
     const has = (f) => docs.some(f);
     const bad = [
-      [has((x) => x.finisher_company.value && x.on_finisher_letterhead), 'Not on the finisher\'s letterhead'],
+      [has((x) => x.finisher_company.value), 'No finisher company name on the certificate (address only)'],
+      [has((x) => x.finisher_company.value && x.on_finisher_letterhead) || !has((x) => x.finisher_company.value), 'Not on the finisher\'s letterhead'],
       [has((x) => x.finisher_address.value), 'No finisher address'],
       [has((x) => x.part_identifiers.some((i) => i.type === 'drawing_part_number' || i.type === 'xometry_part_id')), 'No drawing part number / part ID'],
       [has((x) => x.specifications.length), 'No finish specification'],
