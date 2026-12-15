@@ -150,20 +150,20 @@ async function saveForTest(msg) {
 // ---------------- AI-проверка документов (QCC) ----------------
 // Файлы детали скачиваем здесь (ERP с cookies пользователя); PO заказчика страница присылает сама (base64).
 const AI_SCRIPT = 'qcc-cofc-check';
-const aiRuns = new Map();   // `${job}|${part}|${model}` → promise: повторный клик не запускает второй запрос
+const aiRuns = new Map();   // `${job}|${part}|${kinds}|${model}` → promise: повторный клик не запускает второй запрос
 async function aiDocMessage(msg) {
   if (!(await scriptEnabled(AI_SCRIPT, { admin: true }))) throw new Error('Document check: turn on admin mode and the script in the popup');
   const pkg = msg.pkg || {};
   if (!/^J[0-9A-Z]{6,8}$/.test(pkg.job || '') || !/^[0-9A-Z]{6,8}$/.test(pkg.part || '')) throw new Error('Bad job or part');
   if (msg.type === 'AI_DOC_CACHED') return XT.aiDocCheck.cached(pkg.job, pkg.part);
-  const runKey = `${pkg.job}|${pkg.part}|${msg.model}`;
+  const runKey = `${pkg.job}|${pkg.part}|${(pkg.kinds || []).join(',')}|${msg.freshReq ? 'req' : ''}|${msg.noReuse ? 'new' : ''}|${msg.model}`;
   if (aiRuns.has(runKey)) return aiRuns.get(runKey);
   const allowed = [...ERP_API_ORIGINS, 'https://us-files.xometry.com/'];
   const loadUrl = (url) => {
     if (typeof url !== 'string' || !allowed.some((o) => url.startsWith(o))) return Promise.reject(new Error('URL is not allowed'));
     return memoized(`FILE ${url}`, false, () => erpFile(url));
   };
-  const p = XT.aiDocCheck.run(pkg, msg.model || 'haiku', loadUrl).finally(() => aiRuns.delete(runKey));
+  const p = XT.aiDocCheck.run(pkg, msg.model || 'haiku', loadUrl, { freshReq: !!msg.freshReq, noReuse: !!msg.noReuse }).finally(() => aiRuns.delete(runKey));
   aiRuns.set(runKey, p);
   p.then(() => usageCount(AI_SCRIPT, `ai-${msg.model || 'haiku'}`)).catch(() => {});
   return p;

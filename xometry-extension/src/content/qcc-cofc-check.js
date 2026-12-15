@@ -677,15 +677,38 @@
   }
 
   // ---------------- AI-проверка (Claude; запросы и ключ — в background, src/background/ai-doc-check.js) ----------------
-  // Material Cert, Traceability, Finish Cert. Кнопка: по умолчанию Haiku, перепроверка — Sonnet / Opus.
-  // Есть кейс Material Verification с VQC Pass — Material Cert и Traceability не отправляем (уже проверены).
+  // Material Cert, Traceability, Finish Cert, CofC. Каждый документ проверяется отдельно (кнопки Haiku / Sonnet / Opus
+  // на его вкладке); кнопка «All» в заголовке — все документы разом (кроме уже проверенных той же моделью и не устаревших).
+  // Есть кейс Material Verification с VQC Pass — Material Cert и Traceability по умолчанию не отправляем (уже проверены),
+  // но на вкладке можно проверить всё равно.
   const AI_KINDS = ['material', 'trace', 'finish', 'cofc'];
   const MV_KINDS = ['material', 'trace'];   // их закрывает кейс Material Verification с VQC Pass
   const AI_MODELS = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' };
   const mvPassCase = (e) => ((e && e.mvCases) || []).find((c) => /pass/i.test(c.vqcStatus || ''));
-  // Отпечаток файлов: поменялись сертификаты после проверки — результат устарел
-  const aiFingerprint = (exp) => JSON.stringify(exp.docs.filter((d) => AI_KINDS.includes(d.key))
-    .map((d) => [d.key, d.files.map((f) => f.href).sort()]));
+  const noQuery = (u) => String(u || '').split('?')[0];
+  const docFilesOf = (exp, key) => ((exp.docs.find((d) => d.key === key) || {}).files || []);
+  // Файлы, которые уходят в проверку документа: CofC — последний загруженный; Traceability и CofC — ещё и Material Cert
+  function kindFiles(exp, k) {
+    const own = k === 'cofc' ? docFilesOf(exp, k).slice(-1) : docFilesOf(exp, k);
+    return k === 'trace' || k === 'cofc' ? [...own, ...docFilesOf(exp, 'material')] : own;
+  }
+  // Отпечаток файлов документа: партнёр перезалил файлы после проверки — результат этого документа устарел
+  const kindFp = (exp, k) => JSON.stringify(kindFiles(exp, k).map((f) => noQuery(f.href)).sort());
+  const aiKindsWithFiles = (e) => AI_KINDS.filter((k) => docFilesOf(e.exp, k).length);
+  const aiState = (e) => (e.ai = e.ai || { store: null, running: {}, errors: {}, reqFp: '', note: '' });
+  // Результат документа виден, если MV его не закрывает или проверку запускали при уже пройденном MV («всё равно»)
+  const aiCheckOf = (e, k) => {
+    const c = e && e.ai && e.ai.store && e.ai.store.checks && e.ai.store.checks[k];
+    return c && (!(mvPassCase(e) && MV_KINDS.includes(k)) || c.mvCase) ? c : null;
+  };
+  // Устарел ли результат: 'files' — поменялись файлы документа, 'req' — файлы заказчика / notes (шаг 1), '' — нет
+  function aiStale(e, k) {
+    const c = e.ai && e.ai.store && e.ai.store.checks[k];
+    if (!c || !e.exp) return '';
+    if (c.fp && c.fp !== kindFp(e.exp, k)) return 'files';
+    if (k !== 'trace' && c.reqFp && e.ai.reqFp && c.reqFp !== e.ai.reqFp) return 'req';
+    return '';
+  }
 
   function staffNotes(job, li) {
     const admin = (job.adminDetails || {}).lineItems || [];
@@ -693,61 +716,109 @@
     return (a.orderStaffNotes || []).map((n) => clean(n.text)).filter(Boolean).map((t) => `staff note: ${t}`);
   }
 
-  async function aiPackage(e, job, part) {
+  // Вход шага 1 (требования): чертежи, PO Xometry, PO заказчика, требования и notes / staff notes из ERP.
+  // reqFp — его отпечаток: поменялся — требования читаются заново, а прошлые результаты помечаются устаревшими
+  async function aiInputs(e, job, part, freshOrder) {
     const exp = e.exp;
     const j = await XT.erp.getJson(XT.erp.jobApiUrl(job), { fresh: false });
     const li = (j.lineItems || []).find((x) => x.jobLineItemId === exp.lineItemId) || {};
     const pv = li.partView || {};
-    // Кейсы MV грузятся параллельно с проверкой — дождаться их статуса
-    if (e.mvReady) await e.mvReady.catch(() => {});
-    const mv = mvPassCase(e);
-    const docFiles = (key) => ((exp.docs.find((d) => d.key === key) || {}).files || []);
-    const kinds = AI_KINDS.filter((k) => docFiles(k).length && !(mv && (k === 'material' || k === 'trace')));
-    const files = [];
-    ((pv.fileUrls || {}).drawings || []).forEach((d) => d && d.href && files.push({ role: 'customer', name: d.name || 'drawing', url: d.href }));
-    const partnerPo = ((j._files || {}).purchaseOrder || {}).href;
-    if (partnerPo) files.push({ role: 'xometry_po', name: `${job}-purchase-order.pdf`, url: partnerPo });
-    const po = await customerPoFiles(li);
-    po.files.forEach((f) => files.push({ role: 'customer_po', name: f.name, base64: f.base64 }));
-    const certKinds = new Set(kinds);
-    // Цепочку читаем по Traceability + Material Cert; lot из CofC ищем в Material Cert
-    if (certKinds.has('trace') || certKinds.has('cofc')) certKinds.add('material');
-    [...certKinds].forEach((k) => (k === 'cofc' ? docFiles(k).slice(-1) : docFiles(k))   // CofC — последний загруженный
-      .forEach((f) => files.push({ role: k, name: f.name, url: f.href })));
+    const order = li.orderId ? await XT.erp.getJson(ORDER_URL(li.orderId), { fresh: !!freshOrder }).catch(() => null) : null;
+    const pay = (order && order.payment) || {};
+    const poFiles = (pay.po_file || []).filter((x) => x && x.url);
+    const drawings = ((pv.fileUrls || {}).drawings || []).filter((d) => d && d.href);
+    const partnerPo = ((j._files || {}).purchaseOrder || {}).href || '';
     const req = (label) => reqValue(li, label);
     const notes = [req('Notes'), req('Value-Engineering Feedback'), ...staffNotes(j, li)].filter(Boolean).join(' | ');
+    const ctx = {
+      material: exp.material || 'unknown', finish: exp.finish || 'none', erp_notes: notes || 'none',
+      job_id: job, part_id: part, drawings: clean(String(pv.customerPartName || li.partName || '')
+        .replace(/\.(step|stp|pdf|igs|iges|x_t|sldprt)$/i, '')) || 'unknown',
+      order: li.orderId || 'unknown', quantity: exp.quantity || 'unknown', partner: j.partnerCompanyName || 'unknown',
+      customer_po_number: clean(pay.po_number) || 'unknown', accepted: exp.accepted || '',
+    };
+    // poFp — PO заказчика (заказ) + PO Xometry (джоба): общий для деталей джобы, читается один раз (шаг 0)
+    const poFp = JSON.stringify([poFiles.map((f) => f.original_filename || noQuery(f.url)).sort(), noQuery(partnerPo)]);
+    const reqFp = JSON.stringify([drawings.map((d) => noQuery(d.href)).sort(), poFp, ctx.material, ctx.finish, ctx.erp_notes, ctx.drawings]);
+    return { j, li, drawings, partnerPo, ctx, reqFp, poFp, poCount: poFiles.length };
+  }
+
+  // Пакет для background: только нужные документы. PO заказчика (подписанные ссылки — скачивает страница) —
+  // только если его ещё не читали для этой джобы, а он нужен (шаг 1 без кеша или CofC)
+  async function aiPackage(e, job, part, kinds, freshReq) {
+    const exp = e.exp;
+    const inp = await aiInputs(e, job, part, true);
+    const store = e.ai && e.ai.store;
+    const reqCached = store && store.req && store.req.fp === inp.reqFp;
+    const needPo = freshReq || kinds.includes('cofc') || (kinds.some((k) => k !== 'trace') && !reqCached);
+    const poCached = !freshReq && store && (store.jobPoFps || []).includes(inp.poFp);
+    const files = [];
+    inp.drawings.forEach((d) => files.push({ role: 'customer', name: d.name || 'drawing', url: d.href }));
+    if (inp.partnerPo) files.push({ role: 'xometry_po', name: `${job}-purchase-order.pdf`, url: inp.partnerPo });
+    let customerPoSent = false;
+    if (needPo && !poCached && inp.poCount) {
+      const po = await customerPoFiles(inp.li);
+      po.files.forEach((f) => files.push({ role: 'customer_po', name: f.name, base64: f.base64 }));
+      customerPoSent = po.files.length === inp.poCount;
+    }
+    const sent = new Set();
+    kinds.forEach((k) => {
+      [[k, k === 'cofc' ? docFilesOf(exp, k).slice(-1) : docFilesOf(exp, k)],
+        ...(k === 'trace' || k === 'cofc' ? [['material', docFilesOf(exp, 'material')]] : [])]
+        .forEach(([role, list]) => list.forEach((f) => {
+          if (sent.has(`${role}|${f.href}`)) return;
+          sent.add(`${role}|${f.href}`);
+          files.push({ role, name: f.name, url: f.href });
+        }));
+    });
+    const mv = mvPassCase(e);
     return {
-      job, part, fp: aiFingerprint(exp), kinds, mvCase: mv ? mv.caseNumber : '', files,
-      ctx: {
-        material: exp.material || 'unknown', finish: exp.finish || 'none', erp_notes: notes || 'none',
-        job_id: job, part_id: part, drawings: clean(String(pv.customerPartName || li.partName || '')
-          .replace(/\.(step|stp|pdf|igs|iges|x_t|sldprt)$/i, '')) || 'unknown',
-        order: li.orderId || 'unknown', quantity: exp.quantity || 'unknown', partner: j.partnerCompanyName || 'unknown',
-        customer_po_number: po.number || 'unknown', accepted: exp.accepted || '',
-      },
+      job, part, kinds, files, ctx: inp.ctx, reqFp: inp.reqFp, mvCase: mv ? mv.caseNumber : '',
+      poFp: inp.poFp, customerPoCount: inp.poCount, customerPoSent,
+      fps: Object.fromEntries(kinds.map((k) => [k, kindFp(exp, k)])),
     };
   }
 
-  async function runAi(job, part, model) {
+  // opts: { kinds: [...] } — эти документы (вкладка); { all: true } — все, кроме закрытых MV и уже проверенных
+  // этой моделью (и не устаревших); freshReq — перечитать чертёж и PO
+  async function runAi(job, part, model, opts = {}) {
     const e = results.get(`${job}|${part}`);
-    if (!e || !e.exp || (e.ai && e.ai.running)) return;
-    e.ai = { ...(e.ai || {}), running: model, started: Date.now(), error: '' };
+    if (!e || !e.exp) return;
+    const ai = aiState(e);
+    const avail = aiKindsWithFiles(e);
+    let kinds;
+    if (opts.all) {
+      // Кейсы MV грузятся параллельно с проверкой — дождаться их статуса
+      if (e.mvReady) await e.mvReady.catch(() => {});
+      const mv = mvPassCase(e);
+      const st = ai.store || { checks: {}, errors: {} };
+      kinds = avail.filter((k) => !(mv && MV_KINDS.includes(k)) && !ai.running[k])
+        .filter((k) => { const c = st.checks[k]; return !(c && c.model === model && !aiStale(e, k) && !(st.errors || {})[k]); });
+      if (!kinds.length) {
+        ai.note = avail.length ? `All documents are already checked with ${AI_MODELS[model]}: re-check one on its tab`
+          : 'Nothing to check: no Material Cert, Traceability, Finish Cert or CofC files';
+        lastHtml = '';
+        render();
+        return;
+      }
+    } else kinds = (opts.kinds || []).filter((k) => avail.includes(k) && !ai.running[k]);
+    if (!kinds.length) return;
+    ai.note = '';
+    kinds.forEach((k) => { ai.running[k] = { model, started: Date.now() }; delete ai.errors[k]; });
+    if (opts.freshReq) delete ai.errors.requirements;
+    lastHtml = '';
     render();
     try {
-      const pkg = await aiPackage(e, job, part);
-      if (!pkg.kinds.length) {
-        e.ai.mvOnly = pkg.mvCase;
-        throw new Error(pkg.mvCase ? `Nothing to check: material covered by MV case ${pkg.mvCase}, no Finish Cert`
-          : 'Nothing to check: no Material Cert, Traceability, Finish Cert or CofC files');
-      }
-      const result = await XT.sendToBackground({ type: 'AI_DOC_CHECK', pkg, model });
-      Object.assign(e.ai, { result: { ...result, mvCase: pkg.mvCase }, fp: pkg.fp, stale: false });
+      const pkg = await aiPackage(e, job, part, kinds, opts.freshReq);
+      const r = await XT.sendToBackground({ type: 'AI_DOC_CHECK', pkg, model, freshReq: !!opts.freshReq, noReuse: !!opts.noReuse });
+      ai.store = r.store;
+      ai.reqFp = pkg.reqFp;
       XT.usage && XT.usage.track && XT.usage.track(SCRIPT_ID, `ai-${model}`);
     } catch (err) {
       console.warn(TAG, 'AI', err);
-      e.ai.error = err.message;
+      kinds.forEach((k) => { ai.errors[k] = err.message; });
     } finally {
-      e.ai.running = null;
+      kinds.forEach((k) => { delete ai.running[k]; });
       lastHtml = '';
       render();
     }
@@ -756,8 +827,15 @@
   async function loadCachedAi(e, job, part) {
     try {
       const r = await XT.sendToBackground({ type: 'AI_DOC_CACHED', pkg: { job, part } });
-      if (r && r.result && !(e.ai && (e.ai.running || e.ai.result))) {
-        e.ai = { result: r.result, fp: r.fp, stale: r.fp !== aiFingerprint(e.exp) };
+      const ai = aiState(e);
+      if (!r || ai.store) return;
+      ai.store = r;
+      lastHtml = '';
+      render();
+      // Отпечаток требований сейчас — чтобы пометить результаты, если файлы заказчика или notes поменялись
+      if (Object.keys(r.checks || {}).length && !ai.reqFp) {
+        const inp = await aiInputs(e, job, part, false);
+        if (!ai.reqFp) ai.reqFp = inp.reqFp;
         lastHtml = '';
         render();
       }
@@ -786,9 +864,12 @@
         .catch((e) => { entry.mvError = e.message; console.warn(TAG, 'cases', e); render(); });
       // Прошлая AI-проверка этой детали (хранится в расширении)
       // (тот же объект: идущая проверка допишет результат и после ↻)
+      // Устаревание считается на лету (aiStale); после ↻ отпечаток требований пересчитывается
       if (prev && prev.ai) {
         entry.ai = prev.ai;
-        if (entry.ai.fp) entry.ai.stale = entry.ai.fp !== aiFingerprint(exp);
+        if (entry.ai.store && Object.keys(entry.ai.store.checks || {}).length) {
+          aiInputs(entry, job, part, false).then((i) => { entry.ai.reqFp = i.reqFp; lastHtml = ''; render(); }).catch(() => {});
+        }
       } else loadCachedAi(entry, job, part);
       // Вкладка на каждый документ, который требует деталь; сначала — «загружен ли», потом подробные проверки
       entry.tabs = exp.docs.map((d) => {
@@ -903,13 +984,21 @@
     check: { color: COLORS.warn, bg: '#fff8ec', text: 'CHECK', icon: '⚠' },
     'ask CM': { color: '#7526e3', bg: '#f6f0fe', text: 'ASK CM', icon: '?' },
   };
-  // Кнопки — неброские ссылки; основная (первый запуск) — синяя
-  const aiBtn = (model, label, primary) => `<button type="button" data-a="ai" data-model="${model}"
-    title="${model === 'haiku' ? 'Check Material Cert, Traceability, Finish Cert and CofC with AI (Claude Haiku: ~1–3 cents per part)'
-      : `Check again with Claude ${AI_MODELS[model]} (more expensive: ~${model === 'opus' ? '20–40' : '10–20'} cents per part)`}"
-    style="font:inherit;font-size:11px;cursor:pointer;${primary
+  // Кнопки моделей. style: 'primary' — синяя (Haiku, первый запуск), 'outline' — рамка (Sonnet / Opus рядом с ней),
+  // 'link' — неброская ссылка (перепроверка). kind — документ вкладки; без него — все документы (кнопка в заголовке)
+  // Ориентир по тесту одного Material Cert (2026-12-11): $0.004 / $0.07 / $0.11
+  const AI_PRICE = { haiku: '~1 cent', sonnet: '~5–10 cents', opus: '~10–20 cents' };
+  const aiBtn = (model, label, style, kind) => `<button type="button" data-a="ai" data-model="${model}"${kind ? ` data-kind="${kind}"` : ''}
+    title="${kind ? `Check this document with Claude ${AI_MODELS[model]} (${AI_PRICE[model]} per document)`
+      : `Check all documents with Claude ${AI_MODELS[model]}; documents already checked with ${AI_MODELS[model]} and unchanged are skipped`}"
+    style="font:inherit;font-size:11px;cursor:pointer;${style === 'primary'
       ? 'padding:1px 8px;border-radius:4px;border:1px solid #0176d3;background:#0176d3;color:#fff'
-      : 'padding:0 2px;border:0;background:none;color:#0176d3;text-decoration:underline'}">${label}</button>`;
+      : style === 'outline' ? 'padding:1px 6px;border-radius:4px;border:1px solid #0176d3;background:#fff;color:#0176d3'
+        : 'padding:0 2px;border:0;background:none;color:#0176d3;text-decoration:underline'}">${label}</button>`;
+  // Haiku (по умолчанию, самый дешёвый) + Sonnet / Opus
+  const aiModelBtns = (kind, first) => (first
+    ? `${aiBtn('haiku', '🤖 Check with AI', 'primary', kind)} ${aiBtn('sonnet', 'Sonnet', 'outline', kind)} ${aiBtn('opus', 'Opus', 'outline', kind)}`
+    : `↻ ${Object.keys(AI_MODELS).map((m) => aiBtn(m, AI_MODELS[m], 'link', kind)).join(' ')}`);
   const aiList = (items, color, icon) => items.map((t) => `<div style="color:${color};padding-left:12px;text-indent:-12px">${icon} ${escapeHtml(t)}</div>`).join('');
   const AI_MUTED = '#706e6b';
 
@@ -968,7 +1057,8 @@
   // чертёж, PO заказчика и сам сертификат; ✓ / ✗ у требования — выполняет ли его сертификат. Наведение — цитата и страница.
   // Старый ответ AI (без facts.bySource) — '' (тогда показываются прежние строки)
   const AI_SOURCES = [['erp', 'ERP'], ['drawing', 'Drawing'], ['customer_po', 'Customer PO']];
-  const AI_MARK = { yes: ['✓', COLORS.ok], no: ['✗', COLORS.bad], unclear: ['?', COLORS.warn] };
+  // overridden — требование источника отменено staff note (не считается)
+  const AI_MARK = { yes: ['✓', COLORS.ok], no: ['✗', COLORS.bad], unclear: ['?', COLORS.warn], overridden: ['↷', COLORS.info] };
   function aiMaterialTable(c, reqIn, exp) {
     const f = c.facts || {};
     if (!f.bySource) return '';
@@ -1042,7 +1132,7 @@
 
   // Статус Material Verification одной строкой (вкладки Material Cert и Traceability):
   // зелёный — VQC Pass, красный — Fail, жёлтый — кейса нет или он ещё не закрыт. Номер кейса — ссылка в Salesforce
-  function mvStatusLine(e) {
+  function mvStatusLine(e, key) {
     if (!e) return '';
     const cases = e.mvCases || [];
     const vqcOf = (c) => (/fail/i.test(c.vqcStatus || '') ? 'bad' : /pass/i.test(c.vqcStatus || '') ? 'ok' : 'warn');
@@ -1063,7 +1153,10 @@
         : c.vqcError ? `<span title="${escapeHtml(c.vqcError)}">VQC n/a</span>` : 'VQC…';
       return `<span style="color:#3e3e3c">case ${num} · <b style="color:${COLORS[vqcOf(c)]}">${vqc}</b>${closed ? '' : ` · ${escapeHtml(c.status || 'open')}`}${c.owner ? ` · ${escapeHtml(c.owner)}` : ''}</span>`;
     }).join('');
-    return wrap(`<b style="color:${COLORS[st]}">● ${title}</b>${list}${st === 'ok' ? `<span style="color:${AI_MUTED}">AI check not needed</span>` : ''}`);
+    // MV пройден — AI не нужен, но документ на вкладке можно проверить и так (если ещё не проверяли)
+    const anyway = st === 'ok' && key && docFilesOf(e.exp, key).length && !aiCheckOf(e, key) && !(e.ai && e.ai.running[key])
+      ? ` · ${aiBtn('haiku', 'check with AI anyway', 'link', key)}` : '';
+    return wrap(`<b style="color:${COLORS[st]}">● ${title}</b>${list}${st === 'ok' ? `<span style="color:${AI_MUTED}">AI check not needed${anyway}</span>` : ''}`);
   }
 
   function aiBlock(e, key) {
@@ -1072,66 +1165,79 @@
     if (!tab || !tab.doc.files.length) return '';
     // Нейтральная рамка: цветом — только вердикт и значки в строках
     const box = (inner) => `<div style="margin:6px 8px 4px;padding:6px 8px;border:1px solid #d8dde6;border-radius:6px;background:#fff">${inner}</div>`;
-    // Материал уже проверен в кейсе MV (VQC Pass) — об этом говорит строка статуса MV над блоком
-    if (mvPassCase(e) && MV_KINDS.includes(key)) return '';
-    const ai = e.ai || {};
-    if (ai.running) {
-      const secs = Math.round((Date.now() - ai.started) / 1000);
-      return box(`🤖 <b>AI (${AI_MODELS[ai.running]}) is checking…</b> <span style="color:${AI_MUTED}">${secs} s · usually 20–60 s</span>`);
+    const ai = e.ai || { running: {}, errors: {} };
+    const run = ai.running[key];
+    if (run) {
+      const secs = Math.round((Date.now() - run.started) / 1000);
+      return box(`🤖 <b>AI (${AI_MODELS[run.model]}) is checking…</b> <span style="color:${AI_MUTED}">${secs} s · usually 15–60 s</span>`);
     }
-    const res = ai.result;
-    const c = res && res.checks && res.checks[key];
+    const store = ai.store || { checks: {}, errors: {} };
+    const c = aiCheckOf(e, key);
+    // Материал уже проверен в кейсе MV (VQC Pass) и AI не запускали — об этом говорит строка MV над блоком
+    if (!c && mvPassCase(e) && MV_KINDS.includes(key)) return '';
+    const reqV = store.req && store.req.view;
     // Ошибка шага 1 (чертёж / PO) — только там, где нужны требования; Traceability их не использует
-    const errs = (res && res.errors) || {};
-    const err = ai.error || errs[key] || (key !== 'trace' && errs.requirements ? `Drawing / PO not read: ${errs.requirements}` : '');
+    const sErr = (store.errors || {})[key];
+    const rErr = (store.errors || {}).requirements;
+    const pErr = (store.errors || {}).po;
+    const err = ai.errors[key] || (sErr && sErr.message) || (key !== 'trace' && rErr ? `Drawing not read: ${rErr.message}` : '')
+      || (key !== 'trace' && pErr ? `Purchase orders not read: ${pErr.message}` : '');
     if (!c) {
       return box(`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${err
         ? `<span style="color:${COLORS.bad}">🤖 ${escapeHtml(err)}</span>` : `<span style="color:${AI_MUTED}">🤖 Not checked by AI yet</span>`}
-        <span style="margin-left:auto">${aiBtn('haiku', '🤖 Check with AI', true)}</span></div>`);
+        <span style="margin-left:auto;white-space:nowrap">${aiModelBtns(key, true)}</span></div>`);
     }
     const v = AI_VERDICT[c.verdict] || AI_VERDICT.check;
-    const when = new Date(res.time);
-    const meta = `AI suggestion — check against the document before deciding.\n${res.modelName || res.model} · ${when.toLocaleString()}${res.cost != null ? ` · $${res.cost.toFixed(3)}` : ''}`;
+    const meta = `AI suggestion — check against the document before deciding.\n${c.modelName || c.model} · ${new Date(c.time).toLocaleString()}${c.cost != null ? ` · $${c.cost.toFixed(3)}` : ''}`;
     const why = c.why || [];
-    const others = ['haiku', 'sonnet', 'opus'];   // и та же модель: после изменений правил или файлов
-    const details = [...(c.info || []), ...((res.req && (key === 'finish' ? res.req.finish_conflicts : res.req.conflicts)) || []).map((x) => `Requirements differ: ${x}`),
-      ...(res.skipped || []).map((x) => `Not sent to AI: ${x}`)];
+    const stale = aiStale(e, key);
+    const details = [...(c.info || []), ...((reqV && (key === 'finish' ? reqV.finish_conflicts : reqV.conflicts)) || []).map((x) => `Requirements differ: ${x}`),
+      ...(c.skipped || []).map((x) => `Not sent to AI: ${x}`)];
     const fold = (title, items, color, icon) => (items.length
       ? `<details style="margin-top:3px"><summary style="cursor:pointer;color:${AI_MUTED};font-size:11px">${title} (${items.length})</summary>${aiList(items, color, icon)}</details>` : '');
-    const reqTitle = key === 'cofc' ? 'Expected' : `Required${res.req && res.req.drawing_revision ? ` (drawing rev ${res.req.drawing_revision})` : ''}`;
+    const reqTitle = key === 'cofc' ? 'Expected' : `Required${reqV && reqV.drawing_revision ? ` (drawing rev ${reqV.drawing_revision})` : ''}`;
     const okFields = key === 'cofc' ? (c.rows || []).filter((x) => x.status === 'ok' || x.status === 'info').map((x) => `${x.field}: ${x.found || '—'}`) : [];
+    // Требования (шаг 1) читаются один раз на деталь; перечитать — если AI неверно прочитал чертёж или PO
+    const reread = key !== 'trace' ? `<button type="button" data-a="ai-req" data-kind="${key}" data-model="${c.model || 'haiku'}"
+      title="Read the drawing and POs again (Haiku), then re-check this document with ${AI_MODELS[c.model] || 'Haiku'}"
+      style="font:inherit;font-size:11px;cursor:pointer;padding:0;border:0;background:none;color:#0176d3;text-decoration:underline">re-read drawing &amp; POs</button>` : '';
     // 1) вердикт + главная причина · 2) 2–4 строки «документ / требуется» · 3) остальное свёрнуто
     return box(`<div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">
         <span title="${escapeHtml(meta)}" style="font-weight:700;color:#fff;background:${v.color};border-radius:4px;padding:1px 8px;white-space:nowrap">${v.icon} ${v.text}</span>
-        ${why[0] ? `<span style="flex:1 1 200px;color:#181818" title="${escapeHtml(why.join('\n'))}">${escapeHtml(why[0])}</span>` : `<span style="flex:1 1 200px;color:${AI_MUTED}">${escapeHtml(res.modelName || '')}</span>`}
-        ${ai.stale ? `<span style="color:${COLORS.warn};font-size:11px" title="The partner uploaded other files after this AI check">⚠ files changed</span>` : ''}
-        <span style="white-space:nowrap;color:${AI_MUTED};font-size:11px">↻ ${others.map((m) => aiBtn(m, AI_MODELS[m], false)).join(' ')}</span></div>
+        ${why[0] ? `<span style="flex:1 1 200px;color:#181818" title="${escapeHtml(why.join('\n'))}">${escapeHtml(why[0])}</span>` : `<span style="flex:1 1 200px;color:${AI_MUTED}">${escapeHtml(c.modelName || '')}</span>`}
+        ${stale ? `<span style="color:${COLORS.warn};font-size:11px" title="${stale === 'files' ? 'The partner uploaded other files after this AI check'
+          : 'The customer files, the ERP requirement or the notes / staff notes changed after this AI check'}">⚠ ${stale === 'files' ? 'files' : 'requirements'} changed</span>` : ''}
+        ${c.reusedFrom ? `<span style="color:#0176d3;font-size:11px;white-space:nowrap" title="Part ${escapeHtml(c.reusedFrom.part)} of this job has byte-identical ${key === 'trace' ? 'Traceability and Material Cert files' : 'Material Cert files and the same material requirements'}: its AI result (${escapeHtml(new Date(c.reusedFrom.time).toLocaleString())}) is shown here without a new request. ↻ checks this part again.">↺ same files as part ${escapeHtml(c.reusedFrom.part)}</span>` : ''}
+        <span style="white-space:nowrap;color:${AI_MUTED};font-size:11px" title="${escapeHtml(meta)}">${escapeHtml(AI_MODELS[c.model] || c.modelName || '')} · ${aiModelBtns(key, false)}</span></div>
       ${err ? `<div style="color:${COLORS.bad};margin-top:3px">${escapeHtml(err)}</div>` : ''}
-      ${(key === 'material' && aiMaterialTable(c, res.req, e.exp))
-        || `${key === 'trace' ? aiTraceChain(c.facts || {}) : ''}${aiRowsHtml(aiRows(key, c, res.req, e.exp), reqTitle)}`}
+      ${(key === 'material' && aiMaterialTable(c, reqV, e.exp))
+        || `${key === 'trace' ? aiTraceChain(c.facts || {}) : ''}${aiRowsHtml(aiRows(key, c, reqV, e.exp), reqTitle)}`}
       <div style="margin-top:2px">
         ${fold('Why', why.length > 1 && key !== 'cofc' ? why : [], v.color === COLORS.ok ? COLORS.bad : v.color, '✗')}
         ${fold('Fields OK', okFields, COLORS.ok, '✓')}
         ${fold('AI notes', c.problems || [], '#3e3e3c', '•')}
         ${fold('Details', details, AI_MUTED, '·')}
+        ${reread ? `<div style="margin-top:3px;text-align:right">${reread}</div>` : ''}
       </div>`);
   }
   // Итог AI в заголовке (виден и у свёрнутой карточки): 🤖 Material ✓ · Finish ?
   function aiHeadSummary(e) {
     const short = { material: 'Material', trace: 'Trace', finish: 'Finish', cofc: 'CofC' };
     const parts = AI_KINDS.map((k) => {
-      const c = e.ai.result.checks && e.ai.result.checks[k];
-      if (!c || (mvPassCase(e) && MV_KINDS.includes(k))) return '';
+      if (e.ai.running[k]) return `<span style="color:#0176d3" title="AI is checking ${short[k]}">${short[k]} …</span>`;
+      const c = aiCheckOf(e, k);
+      if (!c) return '';
       const v = AI_VERDICT[c.verdict] || AI_VERDICT.check;
-      return `<span style="color:${v.color};font-weight:700" title="AI: ${short[k]} ${v.text}">${short[k]} ${v.icon}</span>`;
+      return `<span style="color:${v.color};font-weight:700" title="AI: ${short[k]} ${v.text}${aiStale(e, k) ? ' (outdated)' : ''}">${short[k]} ${v.icon}${aiStale(e, k) ? '*' : ''}</span>`;
     }).filter(Boolean);
     return parts.length ? `<span style="font-size:11px;display:inline-flex;gap:6px">🤖 ${parts.join('')}</span>` : '';
   }
 
   // Значок AI на вкладке
   function aiBadge(e, key) {
-    const c = e && e.ai && e.ai.result && e.ai.result.checks && e.ai.result.checks[key];
-    if (!c || (mvPassCase(e) && MV_KINDS.includes(key))) return '';
+    if (e && e.ai && e.ai.running[key]) return ` <span title="AI is checking" style="color:#0176d3;font-size:10px">AI …</span>`;
+    const c = aiCheckOf(e, key);
+    if (!c) return '';
     const v = AI_VERDICT[c.verdict] || AI_VERDICT.check;
     return ` <span title="AI: ${v.text}" style="color:${v.color};font-weight:700;font-size:10px;border:1px solid ${v.color};border-radius:3px;padding:0 3px">AI ${v.icon}</span>`;
   }
@@ -1139,17 +1245,21 @@
   function html() {
     const e = results.get(`${current.job}|${current.part}`);
     const s = e && e.summary;
+    const aiRunning = Object.values((e && e.ai && e.ai.running) || {});
     const head = `<div data-a="toggle" title="Drag to move · click to collapse / expand" style="display:flex;align-items:center;gap:8px;padding:6px 10px;cursor:move;user-select:none">
       <b>Document check</b>
       ${e && e.error ? `<span style="color:${COLORS.bad}" title="${escapeHtml(e.error)}">⚠ ${escapeHtml(e.error.slice(0, 60))}</span>`
         : e && e.loading ? `<span style="color:${COLORS.info}">${escapeHtml(e.step || 'Loading…')}</span>`
         : s ? `<b style="color:${COLORS[s.status]}">${ICONS[s.status]} ${escapeHtml(s.text)}</b>` : ''}
-      ${e && e.ai && e.ai.result && !e.ai.running ? aiHeadSummary(e) : ''}
-      ${e && e.ai && e.ai.running ? `<span style="color:#0176d3">🤖 AI (${AI_MODELS[e.ai.running]})… ${Math.round((Date.now() - e.ai.started) / 1000)} s</span>` : ''}
-      <span style="margin-left:auto;display:flex;gap:6px">
-        ${e && e.exp && e.exp.docs.some((d) => AI_KINDS.includes(d.key) && d.files.length) && !(e.ai && e.ai.running)
-          ? `<button type="button" data-a="ai" data-model="haiku" title="Check Material Cert, Traceability, Finish Cert and CofC with AI (Claude Haiku). Results are on those tabs; re-check with Sonnet / Opus there."
-          style="border:1px solid #0176d3;border-radius:4px;background:#fff;cursor:pointer;color:#0176d3;font-size:12px;padding:0 6px">🤖 AI</button>` : ''}
+      ${e && e.ai ? aiHeadSummary(e) : ''}
+      ${aiRunning.length ? `<span style="color:#0176d3">🤖 ${Math.round((Date.now() - Math.min(...aiRunning.map((r) => r.started))) / 1000)} s</span>` : ''}
+      ${e && e.ai && e.ai.note ? `<span style="color:${AI_MUTED};font-size:11px">${escapeHtml(e.ai.note)}</span>` : ''}
+      <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
+        ${e && e.exp && aiKindsWithFiles(e).length
+          ? `<span title="Check all documents with AI (already checked with the same model and unchanged are skipped). Single documents: buttons on their tabs."
+          style="display:inline-flex;align-items:center;border:1px solid #0176d3;border-radius:4px;overflow:hidden;font-size:12px">${Object.keys(AI_MODELS).map((m, i) => `<button type="button" data-a="ai" data-model="${m}"
+            title="Check all documents with Claude ${AI_MODELS[m]} (${AI_PRICE[m]} per document)"
+            style="border:0;${i ? 'border-left:1px solid #0176d3;' : ''}background:${i ? '#fff' : '#0176d3'};color:${i ? '#0176d3' : '#fff'};cursor:pointer;font-size:12px;padding:0 6px">${i ? AI_MODELS[m] : '🤖 All · Haiku'}</button>`).join('')}</span>` : ''}
         ${e && e.exp ? `<button type="button" data-a="save" title="Save for test: the job JSON, all documents of this part and your verdict → Downloads\\xometry-testing (temporary)"
           style="border:1px solid ${saveOpen ? '#0176d3' : '#c9c9c9'};border-radius:4px;background:${saveOpen ? '#eef4ff' : '#fff'};cursor:pointer;color:#0176d3;font-size:12px;padding:0 6px">💾 Save for test</button>` : ''}
         <button type="button" data-a="refresh" title="Check again (reload from ERP)" style="border:0;background:none;cursor:pointer;color:#0176d3;font-size:14px">↻</button>
@@ -1184,11 +1294,11 @@
       <td style="padding:2px 6px;font-weight:600;word-break:break-word">${escapeHtml(r.value || '—')}</td>
       <td style="padding:2px 6px;color:${r.status === 'ok' ? '#706e6b' : COLORS[r.status]};word-break:break-word;white-space:pre-line">${escapeHtml(r.note || '')}</td></tr>`).join('');
     // Есть ответ AI по этой вкладке — простые проверки расширения свёрнуты под «Basic checks»
-    const aiDone = !!(e && e.ai && e.ai.result && e.ai.result.checks && e.ai.result.checks[active.key]) && !(mvPassCase(e) && MV_KINDS.includes(active.key));
+    const aiDone = !!aiCheckOf(e, active.key);
     const basic = (inner) => (aiDone && !active.pending
       ? `<details style="margin:2px 8px"><summary style="cursor:pointer;color:#706e6b;font-size:11px">Basic checks (${active.rows.length})</summary>${inner}</details>` : inner);
     // Статус Material Verification — первой строкой на вкладках Material Cert и Traceability
-    const mvBanner = MV_KINDS.includes(active.key) ? mvStatusLine(e) : '';
+    const mvBanner = MV_KINDS.includes(active.key) ? mvStatusLine(e, active.key) : '';
     return `${head}${bar}<div style="flex:1 1 auto;min-height:0;${size.height ? '' : 'max-height:55vh;'}overflow:auto">
       ${mvBanner}
       ${aiBlock(e, active.key)}
@@ -1273,7 +1383,7 @@
           docs: e.exp.docs.map((d) => ({ key: d.key, label: d.label, optional: d.optional, files: d.files.map((f) => `${d.key}__${f.name}`) })) },
         materialVerificationCases: e.mvCases || [], drawings, partRevision: { display: pv.partRevisionFullDisplay || pv.partRevisionDisplay || '', count: pv.revisionCount, pending: !!pv.pendingRevision },
         customerPo, partnerPo: partnerPo ? `po__${current.job}-purchase-order.pdf` : '',
-        verdicts, comment, ai: (e.ai && e.ai.result) || null,
+        verdicts, comment, ai: (e.ai && e.ai.store) || null,
         extensionCheck: (e.tabs || []).map((t) => ({ key: t.key, status: t.summary && t.summary.status, text: t.summary && t.summary.text })),
       };
       const r = await XT.sendToBackground({
@@ -1375,15 +1485,24 @@
     if (dragged && a.dataset.a === 'toggle') { dragged = false; ev.stopPropagation(); return; }
     ev.stopPropagation();
     if (a.dataset.a === 'refresh') check(current.job, current.part, true);
-    else if (a.dataset.a === 'ai') {
-      // Результат — на вкладках документов: если открыта другая вкладка, переходим на первую проверяемую
-      const ent = results.get(`${current.job}|${current.part}`);
-      if (ent && ent.tabs && !AI_KINDS.includes(activeTab)) {
-        const t = ent.tabs.find((x) => AI_KINDS.includes(x.key) && x.doc.files.length);
-        if (t) activeTab = t.key;
+    else if (a.dataset.a === 'ai' || a.dataset.a === 'ai-req') {
+      const model = a.dataset.model || 'haiku';
+      if (a.dataset.kind) {
+        // Один документ — кнопка на его вкладке; ai-req — сначала перечитать чертёж и PO.
+        // Первая проверка может взять результат соседней детали с теми же файлами; ↻ (результат уже есть) — всегда заново
+        const ent = results.get(`${current.job}|${current.part}`);
+        const again = !!(ent && aiCheckOf(ent, a.dataset.kind));
+        runAi(current.job, current.part, model, { kinds: [a.dataset.kind], freshReq: a.dataset.a === 'ai-req', noReuse: again });
+      } else {
+        // Все документы: результат — на вкладках; если открыта другая вкладка, переходим на первую проверяемую
+        const ent = results.get(`${current.job}|${current.part}`);
+        if (ent && ent.tabs && !AI_KINDS.includes(activeTab)) {
+          const t = ent.tabs.find((x) => AI_KINDS.includes(x.key) && x.doc.files.length);
+          if (t) activeTab = t.key;
+        }
+        open = true;
+        runAi(current.job, current.part, model, { all: true });
       }
-      open = true;
-      runAi(current.job, current.part, a.dataset.model || 'haiku');
     }
     else if (a.dataset.a === 'save') {
       saveOpen = !saveOpen;
